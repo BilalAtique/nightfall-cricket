@@ -1296,7 +1296,7 @@ export function createPlayer(options = {}) {
     else if (action === 'run') running(rig, t, opts)
     else if (action === 'bowl') bowling(rig, clamp(t), opts)
     else if (rig.bat && (action === 'stance' || action === 'guard'))
-      guard(rig, opts.ready ?? 0, action === 'stance' ? (opts.breath ?? 1) * Math.sin(3.67 * t) : 0)
+      guard(rig, opts.ready ?? 0, action === 'stance' ? (opts.breath ?? 1) * Math.sin(1.84 * t) : 0)
     else if (rig.bat && action === 'shot') batting(rig, clamp(t), opts)
     else if (action === 'catch' || action === 'throw')
       gathering(rig, role, clamp(t), opts, action === 'throw')

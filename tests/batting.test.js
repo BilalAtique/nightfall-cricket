@@ -235,3 +235,46 @@ test('a forward block takes pace off the blade before contact', () => {
   assert.ok(block.peak < drive.peak * 0.8, 'block winds up like a drive')
   assert.ok(block.contact < block.peak * 0.6, 'bat should slow into the block')
 })
+
+test('the double tap settles into a small waggle while the head stays quiet', () => {
+  const d = makeDelivery({ seed: 7 })
+  const g = { d, phase: 'setup', guardStart: 7 }
+  const player = createPlayer({ role: 'batter' })
+  const head = player.root.getObjectByName('head')
+  const heights = [],
+    eyes = []
+  for (let frame = 0; frame <= 335; frame++) {
+    const s = battingPose(g, -2, player.root.scale, 7 + frame / 100)
+    player.pose(s.action, s.t, s.opts)
+    heights.push(player.batTip.getWorldPosition(new Vector3()).y)
+    eyes.push(head.position.y)
+  }
+  const span = (values) => Math.max(...values) - Math.min(...values)
+  const hang = heights.slice(108, 273)
+  assert.ok(span(hang) > 0.035 && span(hang) < 0.105, 'avoid a frozen or exaggerated bat between taps')
+  assert.ok(Math.min(...hang) > 0.07 && Math.max(...hang) < 0.18)
+  assert.ok(span(eyes) < 0.022)
+  assert.ok(Math.abs(heights[0] - heights.at(-1)) < 1e-7)
+})
+
+test('pace and slow spin settle on delivery time by the first replay frame', () => {
+  for (const [style, speed] of [
+    ['pace', 160],
+    ['spin', 65],
+  ]) {
+    const d = makeDelivery({ seed: 7, style, speed })
+    const player = createPlayer({ role: 'batter' })
+    const at = (u, clock) => {
+      const s = battingPose({ d, phase: 'active' }, u, player.root.scale, clock)
+      player.pose(s.action, s.t, s.opts)
+      return player.root.children.map((part) => part.position.clone())
+    }
+    for (const u of [-d.contactTime, -0.97, -0.76, -0.46, -0.21]) {
+      const live = at(u, 6.04),
+        replay = at(u, 11.32)
+      live.forEach((v, i) =>
+        assert.ok(v.distanceTo(replay[i]) < 1e-8, 'clock leaked into ' + style + ' at ' + u),
+      )
+    }
+  }
+})
