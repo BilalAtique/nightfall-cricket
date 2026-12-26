@@ -484,7 +484,9 @@ function finish() {
     }
   }
   g.phase = 'result'
-  g.time = g.d.contactTime + r.duration + 0.25
+  // A miss holds on the broken stumps longer than a hit. Skipping may
+  // jump forward, but never replay the release of the top hand.
+  g.time = Math.max(g.time, g.d.contactTime + r.duration + 0.25)
   $('action').hidden = true
   $('feedback').hidden = false
   $('feedback').innerHTML = feedback(g, m)
@@ -724,8 +726,8 @@ function frame(now) {
   if (g.phase === 'active' || g.phase === 'flight') scene.adapt(real)
   if (g.frozen) return
   clock += dt
-  advance(dt)
   if (g.phase === 'result') g.time += dt
+  else advance(dt)
   scene.render(g, dt, clock)
 }
 function aimAt(angle) {

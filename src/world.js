@@ -5,7 +5,7 @@ import { scatter, createBall, fieldShadows } from './effects.js'
 import * as T from 'three'
 import { createGround } from './ground.js'
 import { stance, bats } from './lineup.js'
-import { createPlayer, walkInOffset } from './players.js'
+import { createPlayer, walkInOffset, walkOffOffset } from './players.js'
 import { current } from './match.js'
 
 const V = T.Vector3,
@@ -320,7 +320,14 @@ export class World {
         place(a, guard + a.root.scale.x * offset.x, 9.3 + a.root.scale.z * offset.z, 0, 'walkIn', progress)
       } else {
         const { z, action, t, opts } = battingPose(g, after, a.root.scale, clock)
-        place(a, guard, z, 0, action, t, opts)
+        if (action === 'out') {
+          const walkOff = clamp((after - r.duration - 0.69) / 1.56)
+          const offset = walkOffOffset(walkOff)
+          place(a, guard + a.root.scale.x * offset.x, z + a.root.scale.z * offset.z, 0, action, t, {
+            ...opts,
+            walkOff,
+          })
+        } else place(a, guard, z, 0, action, t, opts)
       }
       place(b, 1.85, -9.48, PI + 0.16, 'idle', clock)
     }

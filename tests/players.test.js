@@ -564,13 +564,14 @@ test('the shoulders coil under a steady head before choosing a shot', () => {
   assert.ok(player.batTip.getWorldPosition(new Vector3()).y > 1.18, 'bat must rise into the load')
 })
 
+function actor(role, hand, scale) {
+  const player = createPlayer({ role, hand, detail: hand === 1 ? 'high' : 'low' })
+  player.root.scale.set(hand * scale, scale, scale)
+  player.shadow = { position: new Vector3() }
+  return player
+}
+
 test('both runners ground the blade and turn continuously on immediate and delayed calls', () => {
-  function actor(role, hand, scale) {
-    const player = createPlayer({ role, hand, detail: hand === 1 ? 'high' : 'low' })
-    player.root.scale.set(hand * scale, scale, scale)
-    player.shadow = { position: new Vector3() }
-    return player
-  }
   const striker = actor('batter', 1, 1.039)
   const partner = actor('batter', -1, 0.961)
   const world = { striker, partner, ump: actor('umpire', 1, 1), field: [] }
@@ -607,5 +608,50 @@ test('both runners ground the blade and turn continuously on immediate and delay
         return toe
       })
     }
+  }
+})
+
+test('a bowled batter drops the head, then walks clear with a planted boot and the bat in hand', () => {
+  for (const hand of [1, -1]) {
+    const striker = actor('batter', hand, 0.98)
+    const world = {
+      signal: World.prototype.signal,
+      striker,
+      partner: actor('batter', -hand, 1),
+      ump: actor('umpire', 1, 1),
+      field: [],
+    }
+    const d = makeDelivery({ seed: 2, hand, style: 'pace', speed: 140, length: 4.5, line: -0.08 * hand })
+    const shot = { type: 'drive', aim: 0, timing: 0.22 }
+    const r = resolveShot({ delivery: d, ...shot })
+    assert.equal(r.wicket, 'Bowled')
+    const shoes = striker.root.children.filter((node) => node.name === 'shoe')
+    const glove = striker.root.children.filter((node) => node.name === 'hand')[1]
+    const bat = striker.batTip.parent
+    const fixed = [null, null]
+    let previous
+    let steps = 0
+    for (let ms = 600; ms <= 2300; ms += 10) {
+      const after = r.duration + ms / 1000
+      World.prototype.players.call(world, { d, shot, r, phase: 'result' }, after, after)
+      const toe = striker.batTip.getWorldPosition(new Vector3())
+      assert.ok(toe.y > 0 && Math.hypot(toe.x, toe.z - 10.06) > 0.3)
+      if (previous) assert.ok(toe.distanceTo(previous) < 0.025)
+      previous = toe
+      const grip = bat.worldToLocal(glove.getWorldPosition(new Vector3()))
+      assert.ok(grip.length() < 1e-6)
+      shoes.forEach((shoe, i) => {
+        const pos = shoe.getWorldPosition(new Vector3())
+        if (shoe.position.y > 0.095001) fixed[i] = null
+        else if (fixed[i]) assert.ok(pos.distanceTo(fixed[i]) < 1e-7)
+        else {
+          fixed[i] = pos
+          steps++
+        }
+      })
+      assert.ok(fixed.some(Boolean))
+    }
+    assert.equal(steps, 5) // Both feet at rest, then three footfalls.
+    assert.ok(striker.root.position.z < 8.4 && hand * striker.root.position.x < -0.65)
   }
 })

@@ -1389,6 +1389,62 @@ function carryAtSide(rig, up, face) {
   arm(rig, 1, rig.bat.position, v(1, -0.266, 0.753), rig.bat, undefined, 1, PI / 2)
 }
 
+// The first three footfalls after a dismissal are in pitch space. Subtract
+// the same displacement used for the root so the standing boot stays put.
+export function walkOffOffset(t) {
+  const travel = t < 0.2 ? (t * t) / 0.32 : t > 0.8 ? 1 - (1 - t) ** 2 / 0.32 : (t - 0.1) / 0.8
+  return { x: -0.4 * travel, z: -1.03 * travel }
+}
+
+function walkOff(rig, clock, t) {
+  const { x, z } = walkOffOffset(t)
+  const move = ramp(t, 0, 0.27)
+  const stride = Math.sin(3 * PI * t)
+  const swing = Math.sin(3 * PI * t - 0.95) * move * (1 - ramp(t, 0.79, 1))
+  body(
+    rig,
+    0.025 * stride,
+    0.941 + 0.009 * Math.sin(clock * 2.75) - move * 0.059 + stride ** 2 * 0.027,
+    0,
+    0.32 * move + 0.105 * swing,
+    -0.351 + 0.14 * move,
+    0.032 * stride,
+    0.051 * Math.sin(clock * 1.934) + 0.415 * move,
+    -0.69 + 0.205 * move,
+  )
+  const first = ramp(t, 0, 0.29)
+  const second = ramp(t, 0.3, 0.63)
+  const third = ramp(t, 0.64, 1)
+  const step = (i, progress, side, along, yaw) => {
+    const lift = Math.sin(PI * progress)
+    leg(rig, i, side - x, 0.062 * lift, along - z, yaw, -0.32 * lift * (1 - progress))
+  }
+  step(
+    0,
+    first < 1 ? first : third,
+    -0.168 - 0.128 * first - 0.253 * third,
+    -0.056 - 0.364 * first - 0.718 * third,
+    0.143 + 0.31 * first,
+  )
+  step(1, second, 0.168 - 0.326 * second, 0.056 - 0.896 * second, -0.143 + 0.359 * second)
+  for (let i = 0; i < 2; i++) {
+    const side = 2 * i - 1
+    const wrist = v(
+      side * (0.261 + (i ? 0.105 : -0.062) * move),
+      restingHand(clock, side),
+      -0.126 - side * 0.125 * swing,
+    )
+    arm(rig, i, wrist, v(side, -0.266, 0.753))
+  }
+  carryAtSide(
+    rig,
+    v()
+      .copy(restingBlade)
+      .add(v(-0.14 * move, 0, swing * 0.16)),
+    v(0, 0, 1),
+  )
+}
+
 function fielding(rig, role, action, t) {
   const keeper = role === 'keeper',
     official = role === 'umpire'
@@ -1622,6 +1678,7 @@ export function createPlayer(options = {}) {
     if (rig.finger) rig.finger.visible = false
     if (rig.openHand) rig.openHand.scale.y = 1
     if (role === 'umpire' && signals.has(action)) signal(rig, action, clamp(t))
+    else if (rig.bat && action === 'out' && opts.walkOff) walkOff(rig, t, opts.walkOff)
     else if (rig.bat && action === 'salute') salute(rig, clamp(t))
     else if (rig.bat && action === 'recover') returnToGuard(rig, clamp(t), opts)
     else if (rig.bat && action === 'walkIn') walkIn(rig, clamp(t))
