@@ -655,3 +655,34 @@ test('a bowled batter drops the head, then walks clear with a planted boot and t
     assert.ok(striker.root.position.z < 8.4 && hand * striker.root.position.x < -0.65)
   }
 })
+
+test('elbows share a smooth seam and sleeves stay on the hinge through a drive', () => {
+  for (const detail of ['high', 'low']) {
+    const player = createPlayer({ role: 'batter', detail })
+    const sleeves = player.root.children.filter((m) => m.name === 'sleeve')
+    const arms = player.root.children.filter((m) => m.name === 'forearm')
+    const n = detail === 'high' ? 14 : 7
+    const a = new Vector3()
+    const b = new Vector3()
+    let previous
+    for (let frame = 0; frame <= 400; frame++) {
+      player.pose('shot', frame / 400, { type: 'drive', aim: 0, contact: { x: 0.33, y: 0.39, z: -0.65 } })
+      player.root.updateMatrixWorld()
+      for (const [i, sleeve] of sleeves.entries()) {
+        const upper = sleeve.geometry.attributes
+        const lower = arms[i].geometry.attributes
+        if (previous) assert.ok(previous[i].angleTo(sleeve.quaternion) < 0.2, 'sleeve spun around the arm')
+        for (let j = 0; j < n; j++) {
+          const k = upper.position.count - n + j
+          a.fromBufferAttribute(upper.position, k).applyMatrix4(sleeve.matrixWorld)
+          b.fromBufferAttribute(lower.position, j).applyMatrix4(arms[i].matrixWorld)
+          assert.ok(a.distanceTo(b) < 1e-6, 'split skin at the elbow')
+          a.fromBufferAttribute(upper.normal, k).divide(sleeve.scale).applyQuaternion(sleeve.quaternion)
+          b.fromBufferAttribute(lower.normal, j).divide(arms[i].scale).applyQuaternion(arms[i].quaternion)
+          assert.ok(a.angleTo(b) < 1e-5, 'hard lighting seam at the elbow')
+        }
+      }
+      previous = sleeves.map((sleeve) => sleeve.quaternion.clone())
+    }
+  }
+})

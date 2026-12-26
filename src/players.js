@@ -43,6 +43,8 @@ function limb(parts, a, b, pole, forward, upper, lower, side) {
   const height = Math.sqrt(Math.max(0.00008, upper * upper - along * along))
   pole.addScaledVector(line, -pole.dot(line)).normalize()
   const mid = v().copy(a).addScaledVector(line, along).addScaledVector(pole, height)
+  // Keep the sleeve seam and both elbow rings on the same hinge.
+  if (parts.flex) side = v().crossVectors(pole, line).normalize()
   segment(parts[0], a, mid, forward, upper, side)
   segment(parts[1], mid, b, forward, lower, side)
 }
@@ -1648,10 +1650,10 @@ export function createPlayer(options = {}) {
   // Local targets are solved independently on every frame. Blend from a
   // freshly solved pose so a seek into the first stride works in reverse.
   let previous
-  function pose(action = 'idle', t = 0, opts = {}) {
+  function solve(action = 'idle', t = 0, opts = {}) {
     if (opts.from) {
       const { from, blend, ...target } = opts
-      pose(from.action, from.t, from.opts)
+      solve(from.action, from.t, from.opts)
       const start = rig.bat && rig.arms[1][2] && carryState(rig)
       previous ??= rig.root.children.map(() => ({
         position: new Vector3(),
@@ -1663,7 +1665,7 @@ export function createPlayer(options = {}) {
         previous[i].quaternion.copy(joint.quaternion)
         previous[i].scale.copy(joint.scale)
       })
-      pose(action, t, target)
+      solve(action, t, target)
       const end = start && carryState(rig)
       rig.root.children.forEach((joint, i) => {
         joint.position.lerp(previous[i].position, 1 - blend)
@@ -1698,6 +1700,11 @@ export function createPlayer(options = {}) {
     else if (action === 'catch' || action === 'throw')
       gathering(rig, role, clamp(t), opts, action === 'throw')
     else fielding(rig, role, action, t)
+  }
+  function pose(action, t, opts) {
+    solve(action, t, opts)
+    // Only upload elbow geometry for the final pose, never a blend source.
+    if (rig.bat) for (const arm of rig.arms) arm.flex()
   }
   pose(rig.bat ? 'stance' : 'idle', 0)
   return { root: rig.root, pose, batTip, batBase, hand: rig.hand }

@@ -1239,8 +1239,187 @@ function legs(root, kit, sign) {
   return [a.mesh('thigh', root), b.mesh('shin', root), c.mesh('shoe', root)]
 }
 
+function plainArm(upper, lower, kit, sign) {
+  const { primary, skin } = kit
+  const arm = kit.official ? primary : skin
+  upper.loft(
+    arm,
+    [
+      [0.164, 0.052, 0.053, 0, 0.002, 0.54],
+      [0.19, 0.059, 0.062, 0, 0.002, 0.64],
+      [0.201, 0.057, 0.061, 0, 0.003, 0.84],
+      [0.221, 0.055, 0.059, 0, 0.005],
+      [0.244, 0.053, 0.055, 0, 0.005],
+      [0.267, 0.049, 0.052, 0, 0.002],
+      [0.291, 0.045, 0.047, 0, 0, 0.98],
+      [0.313, 0.041, 0.043, 0, -0.002, 0.88],
+      [0.334, 0.036, 0.035, 0, -0.007, 0.81],
+      [0.349, 0.017, 0.018, 0, -0.009, 0.7],
+      [0.353, 0, 0],
+    ],
+    16,
+  )
+  const contour = [
+    [-0.041, 0, 0],
+    [-0.033, 0.024, 0.027],
+    [-0.018, 0.036, 0.038],
+    [0.017, 0.045, 0.041],
+    [0.056, 0.051, 0.049],
+    [0.095, 0.049, 0.047],
+    [0.132, 0.044, 0.042],
+    [0.207, 0.034, 0.032],
+    [0.24, 0.032, 0.029],
+    [0.282, 0.031, 0.025],
+    [0.312, 0.031, 0.024],
+    [0.333, 0.027, 0.022],
+    [0.347, 0, 0],
+  ]
+  lower.strip(
+    15,
+    12,
+    arm,
+    (u, j) => {
+      const y = -0.041 + (0.388 * j) / 14,
+        [rx, rz] = section(contour, y)
+      const theta = u * TAU,
+        c = Math.cos(theta),
+        s = Math.sin(theta)
+      const muscle = bell((y - 0.092) / 0.1) * Math.cos(3 * theta + sign * y * 11)
+      return [
+        s * (rx + 0.0028 * muscle) + sign * 0.003 * bell((y - 0.061) / 0.07),
+        y,
+        c * (rz + 0.003 * muscle),
+        0.94 + 0.066 * muscle - 0.14 * bell(y / 0.028) + 0.07 * c,
+      ]
+    },
+    true,
+  )
+}
+
+// On both sides of the elbow +Z faces the fold and +X follows the hinge.
+// The final sleeve ring and first forearm ring share a moving cross-section.
+function battingArm(upper, lower, { low, skin, shadeKit }, sign) {
+  const n = low ? 7 : 14
+  const joint = [0, 0.043, 0.042, 0, -0.002, 0.91]
+  upper.loft(
+    skin,
+    [
+      ...(low
+        ? [[0.196, 0.056, 0.055, 0, 0, 0.54]]
+        : [
+            [0.181, 0.057, 0.057, 0, 0.002, 0.49],
+            [0.199, 0.059, 0.061, 0, 0.002, 0.78],
+            [0.217, 0.056, 0.06, 0, 0.005, 0.95],
+            [0.231, 0.054, 0.058, 0, 0.006],
+          ]),
+      [0.245, 0.051, 0.054, 0, 0.004],
+      [0.288, 0.046, 0.047],
+      [0.315, ...joint.slice(1)],
+    ],
+    n,
+  )
+  const rows = [
+    joint,
+    [0.027, 0.047, 0.044, sign * 0.002, 0.001, 0.97],
+    [0.06, 0.052, 0.048, sign * 0.004, 0.002],
+    ...(!low
+      ? [
+          [0.092, 0.05, 0.047, sign * 0.003, 0.003],
+          [0.13, 0.045, 0.043, sign * 0.001, 0.002],
+          [0.175, 0.038, 0.036],
+        ]
+      : []),
+    [0.226, 0.033, 0.031],
+    [0.241, 0.032, 0.03, 0, 0, 0.69],
+  ]
+  lower.strip(
+    rows.length,
+    n,
+    skin,
+    (u, j) => {
+      const [y, rx, rz, dx = 0, dz = 0, light = 1] = rows[j]
+      const a = TAU * u
+      const muscle = Math.sin(Math.min(1, y / 0.21) * PI) * Math.cos(3 * a + sign * y * 11)
+      return [
+        Math.sin(a) * (rx + 0.003 * muscle) + dx,
+        y,
+        Math.cos(a) * (rz + 0.003 * muscle) + dz,
+        light + 0.064 * muscle,
+      ]
+    },
+    true,
+  )
+  if (low) {
+    lower.loft(
+      ivory,
+      [
+        [0.226, 0.032, 0.031],
+        [0.235, 0.042, 0.04],
+        [0.301, 0.041, 0.038],
+        [0.348, 0.026, 0.025, 0, 0, 0.63],
+      ],
+      n,
+    )
+    lower.loft(
+      shadeKit,
+      [
+        [0.246, 0.043, 0.041],
+        [0.265, 0.043, 0.041],
+      ],
+      n,
+    )
+  }
+}
+
+// Rotate a pair of skin rings toward the angle bisector. Only this short
+// span changes, leaving the rigid sleeve, wrist band and gloves untouched.
+function elbowSkin(upper, lower, n) {
+  const rings = [upper, lower].map((mesh, i) => {
+    const { position, normal } = mesh.geometry.attributes
+    position.setUsage(T.DynamicDrawUsage)
+    normal.setUsage(T.DynamicDrawUsage)
+    const first = i ? 0 : position.count - n
+    const step = i ? 1 : -1
+    const samples = []
+    for (let k = 0; k < n; k++) {
+      const j = first + k
+      const x = Math.sin((TAU * k) / n),
+        z = Math.cos((TAU * k) / n)
+      samples.push({ j, x, z, depth: position.getZ(j), next: position.getZ(j + step * n) })
+    }
+    return { position, normal, first, step, samples }
+  })
+  return () => {
+    const half = upper.quaternion.angleTo(lower.quaternion) * 0.5
+    const sine = Math.sin(half),
+      cosine = Math.cos(half)
+    const midSin = Math.sin(half * 0.5),
+      midCos = Math.cos(half * 0.5)
+    for (const { position, normal, first, step, samples } of rings) {
+      const origin = step === 1 ? 0 : 0.315
+      const scale = step === 1 ? lower.scale.y : upper.scale.y
+      for (const { j, x, z, depth, next } of samples) {
+        position.setY(j, origin + (step * depth * sine) / scale)
+        position.setZ(j, depth * cosine)
+        normal.setXYZ(j, x, step * z * sine * scale, z * cosine)
+        const k = j + step * n
+        // Compress the inside of a deep bend, leaving the elbow tip full.
+        const fold = Math.min(1, Math.max(0, z) * 1.4) * sine * sine
+        position.setY(k, origin + step * (0.027 + (next * midSin * (1 - 0.48 * fold)) / scale))
+        position.setZ(k, next * midCos * (1 - 0.75 * fold))
+        normal.setXYZ(k, x, step * z * midSin * scale * (1 - 1.42 * fold), z * midCos)
+      }
+      for (const attr of [position, normal]) {
+        attr.clearUpdateRanges()
+        attr.addUpdateRange(3 * (step === 1 ? first : first - n), 6 * n)
+        attr.needsUpdate = true
+      }
+    }
+  }
+}
+
 function sleeve(upper, lower, kit, sign) {
-  const { primary, secondary, shadeKit, skin } = kit
+  const { primary, secondary, shadeKit } = kit
   const sleeveRows = [
     [-0.076, 0, 0],
     [-0.067, 0.049, 0.05],
@@ -1299,59 +1478,8 @@ function sleeve(upper, lower, kit, sign) {
     sign * PI * 0.5 - 0.12,
     0.24,
   )
-  const arm = kit.official ? primary : skin
-  upper.loft(
-    arm,
-    [
-      [0.164, 0.052, 0.053, 0, 0.002, 0.54],
-      [0.19, 0.059, 0.062, 0, 0.002, 0.64],
-      [0.201, 0.057, 0.061, 0, 0.003, 0.84],
-      [0.221, 0.055, 0.059, 0, 0.005],
-      [0.244, 0.053, 0.055, 0, 0.005],
-      [0.267, 0.049, 0.052, 0, 0.002],
-      [0.291, 0.045, 0.047, 0, 0, 0.98],
-      [0.313, 0.041, 0.043, 0, -0.002, 0.88],
-      [0.334, 0.036, 0.035, 0, -0.007, 0.81],
-      [0.349, 0.017, 0.018, 0, -0.009, 0.7],
-      [0.353, 0, 0],
-    ],
-    16,
-  )
-  const contour = [
-    [-0.041, 0, 0],
-    [-0.033, 0.024, 0.027],
-    [-0.018, 0.036, 0.038],
-    [0.017, 0.045, 0.041],
-    [0.056, 0.051, 0.049],
-    [0.095, 0.049, 0.047],
-    [0.132, 0.044, 0.042],
-    [0.207, 0.034, 0.032],
-    [0.24, 0.032, 0.029],
-    [0.282, 0.031, 0.025],
-    [0.312, 0.031, 0.024],
-    [0.333, 0.027, 0.022],
-    [0.347, 0, 0],
-  ]
-  lower.strip(
-    15,
-    12,
-    arm,
-    (u, j) => {
-      const y = -0.041 + (0.388 * j) / 14,
-        [rx, rz] = section(contour, y)
-      const theta = u * TAU,
-        c = Math.cos(theta),
-        s = Math.sin(theta)
-      const muscle = bell((y - 0.092) / 0.1) * Math.cos(3 * theta + sign * y * 11)
-      return [
-        s * (rx + 0.0028 * muscle) + sign * 0.003 * bell((y - 0.061) / 0.07),
-        y,
-        c * (rz + 0.003 * muscle),
-        0.94 + 0.066 * muscle - 0.14 * bell(y / 0.028) + 0.07 * c,
-      ]
-    },
-    true,
-  )
+  if (kit.role === 'batter') battingArm(upper, lower, kit, sign)
+  else plainArm(upper, lower, kit, sign)
   if (kit.padded) {
     // Ribbed towelling and a hook-and-loop closure, joined to the forearm.
     lower.loft(
@@ -1853,31 +1981,34 @@ function arms(root, kit, sign) {
       ],
       n,
     )
-    a.loft(
-      arm,
-      [
-        [0.196, 0.056, 0.055, 0, 0, 0.47],
-        [0.246, 0.055, 0.055],
-        [0.304, 0.042, 0.043],
-        [0.342, 0.025, 0.024],
-        [0.353, 0, 0],
-      ],
-      n,
-    )
-    b.loft(
-      arm,
-      [
-        [-0.043, 0, 0],
-        [-0.026, 0.035, 0.033],
-        [0.046, 0.052, 0.048],
-        [0.116, 0.047, 0.043],
-        [0.232, 0.032, 0.031],
-        [0.277, 0.029, 0.03],
-        [0.332, 0.027, 0.025],
-        [0.345, 0, 0],
-      ],
-      n,
-    )
+    if (kit.role === 'batter') battingArm(a, b, kit, sign)
+    else {
+      a.loft(
+        arm,
+        [
+          [0.196, 0.056, 0.055, 0, 0, 0.47],
+          [0.246, 0.055, 0.055],
+          [0.304, 0.042, 0.043],
+          [0.342, 0.025, 0.024],
+          [0.353, 0, 0],
+        ],
+        n,
+      )
+      b.loft(
+        arm,
+        [
+          [-0.043, 0, 0],
+          [-0.026, 0.035, 0.033],
+          [0.046, 0.052, 0.048],
+          [0.116, 0.047, 0.043],
+          [0.232, 0.032, 0.031],
+          [0.277, 0.029, 0.03],
+          [0.332, 0.027, 0.025],
+          [0.345, 0, 0],
+        ],
+        n,
+      )
+    }
   }
   const fingers = official && sign === 1 && !low ? new Part() : c
   const merged = low && !official && kit.role !== 'batter'
@@ -1910,7 +2041,9 @@ function arms(root, kit, sign) {
     )
     index.mesh('raised finger', palm).visible = false
   }
-  return [a.mesh('sleeve', root), b.mesh('forearm', root), palm]
+  const parts = [a.mesh('sleeve', root), b.mesh('forearm', root), palm]
+  if (kit.role === 'batter') parts.flex = elbowSkin(parts[0], parts[1], low ? 7 : 14)
+  return parts
 }
 
 // One atlas for both faces of the bat and the knurled rubber grip. The face
