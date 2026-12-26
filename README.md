@@ -1,18 +1,25 @@
-# Nightfall Cricket 1.3
+# Nightfall Cricket 1.4
 
-[Download Android APK](https://github.com/BilalAtique/nightfall-cricket/releases/download/v1.3.0/Nightfall-Cricket.apk) · [Gameplay video](https://github.com/BilalAtique/nightfall-cricket/releases/download/v1.3.0/Nightfall-Gameplay-1.3.mp4) · [Offline desktop game](https://github.com/BilalAtique/nightfall-cricket/releases/download/v1.3.0/Nightfall-Cricket.html)
+Previous release **1.3** · [Download Android APK](https://github.com/BilalAtique/nightfall-cricket/releases/download/v1.3.0/Nightfall-Cricket.apk) · [Gameplay video](https://github.com/BilalAtique/nightfall-cricket/releases/download/v1.3.0/Nightfall-Gameplay-1.3.mp4) · [Offline desktop game](https://github.com/BilalAtique/nightfall-cricket/releases/download/v1.3.0/Nightfall-Cricket.html)
 
 ![Nightfall Cricket cover art](assets/nightfall.webp)
 
 An original offline 3D cricket game for Android, with a standalone desktop edition. Six fictional teams play at Crescent Oval, Willow Park and Harbour End. Each venue has daylight and floodlit conditions. No accounts, ads, network permissions or downloads after installation.
 
+## What changed in 1.4
+
+- Watch the top hand guide the pickup and the lower hand roll through contact. Both gloves stay on the handle through the stroke, then the batter releases one hand to run.
+- Drives, blocks, cuts, pulls and sweeps now adjust the bat face, shoulder turn and footwork to the delivery. The bowler releases the ball from the fingers and the keeper closes the gloves around the take.
+- Pause **Bat cam** at contact and choose **Grip** to inspect the hands. Smooth graphics sharpen the paused frame automatically. Choose **Blade** for the ball and bat face.
+- Replays keep the original batting pair on screen. Saved highlights stop the runners when the chase is won, and resuming a match restores the last aim.
+
 ## Play
 
 Install **Nightfall-Cricket.apk** on Android and hold the phone sideways. The APK is a local debug-signed build. It targets Android 15 and declares Android 8 as the minimum. It needs an up-to-date Android System WebView with hardware-accelerated WebGL 2. If the game feels slow, select **Settings → Graphics → Smooth**. Use **Detail** on faster devices.
 
-If version 1.0, 1.1 or 1.2 is already installed from the same build machine, install 1.3 over it to keep the local save. Uninstalling erases saved games and records. Highlights saved in 1.1 keep the original shot physics. Version 1.0 did not save highlights.
+To keep a local save from versions 1.0 through 1.3, install 1.4 over the existing app. The two APKs must use the same signing key. Uninstalling erases saved games and records. Highlights saved in 1.1 keep the original shot physics. Version 1.0 did not save highlights.
 
-On desktop, download **Nightfall-Cricket.html** from the release and open it in Chrome. Local builds use **dist/index.html**. Art, fonts, sound and code are embedded. Local file saves depend on browser storage permissions. The Android and desktop editions keep separate records.
+On desktop, open **Nightfall-Cricket.html** in Chrome. Local builds use **dist/index.html**. Art, fonts, sound and code are embedded. Local file saves depend on browser storage permissions. The Android and desktop editions keep separate records.
 
 ### Choose a game
 
