@@ -146,3 +146,171 @@ test('calls reflect the match state, rotate on sixes and stay quiet in practice'
   assert.equal(resultCall(m, g), 'chased')
   assert.equal(resultCall(start({ mode: 'nets' }), g), null)
 })
+
+import { formation } from '../src/controls.js'
+import { stance, bats } from '../src/lineup.js'
+import { stepOut, attackSpin } from '../src/sim.js'
+
+test('changing ends switches the off side and outswing but preserves stock leg spin', () => {
+  const m = game(5)
+  for (const [hand, runs] of [
+    [1, 1],
+    [-1, 1],
+  ]) {
+    assert.equal(stance(m), hand)
+    const swing = makeDelivery({ ...bowlingParams(m, 10, 'swing', 121, true) })
+    assert.equal(swing.label, 'Outswing')
+    assert.equal(Math.sign(swing.swing), hand)
+    assert.equal(bowlingParams(m, 8, 'spin', 31, true).direction, 1)
+    for (const kind of ['balanced', 'deep', 'attack']) {
+      const f = formation(kind, [], hand)
+      assert.equal(Math.sign(f[3].x), hand)
+      assert.ok(f[1].x > 0)
+    }
+    record(m, { runs })
+  }
+  assert.deepEqual(
+    m.i.log.map((x) => x.hand),
+    [1, -1],
+  )
+  assert.equal(stance(JSON.parse(JSON.stringify(m))), bats(1, 0))
+})
+test('charging changes the timing and the sweet spot, never the released ball', () => {
+  for (const hand of [1, -1]) {
+    const d = makeDelivery({ style: 'spin', hand, seed: 14, line: 0.14 * hand, length: 4.8 })
+    const advanced = stepOut(d)
+    assert.equal(stepOut(advanced), advanced)
+    assert.ok(advanced.contactTime < d.contactTime)
+    assert.ok(Math.abs(advanced.contact.z - d.contact.z + 1.18) < 0.0001)
+    assert.deepEqual(advanced.at(d.wicketTime), d.wicket)
+    const play = (delivery) => resolveShot({ delivery, timing: 0, loft: true, type: 'drive' })
+    assert.ok(play(advanced).speed > play(d).speed)
+    const pace = makeDelivery({ style: 'pace', hand })
+    assert.equal(stepOut(pace), pace)
+  }
+})
+test('the keeper must beat the recovering foot and can stump off a wide', () => {
+  const sample = stepOut(makeDelivery({ seed: 0, style: 'spin' }))
+  const safe = resolveShot({ delivery: sample, timing: null })
+  const out = resolveShot({ delivery: sample, timing: 0.18 })
+  assert.ok(safe.stumping.grounded <= safe.duration)
+  assert.equal(safe.wicket, null)
+  assert.ok(out.stumping.grounded > out.duration)
+  assert.equal(out.wicket, 'Stumped')
+  assert.equal(out.at(out.duration).z, 10.06)
+  assert.equal(out.at(out.fieldTime).z, out.fieldPoint.z)
+  for (const hand of [1, -1]) {
+    const d = stepOut(makeDelivery({ style: 'spin', seed: 5, line: 0.9 * hand, hand }))
+    const result = resolveShot({ delivery: d, timing: 0.2 })
+    assert.equal(result.wicket, 'Stumped')
+    assert.equal(result.extra, 'Wide')
+    const m = game(5)
+    assert.ok(selectBowler(m, 8))
+    record(m, adjudicate(m, d, result))
+    assert.deepEqual([m.i.wickets, m.i.balls, m.i.runs, m.i.extras, m.i.striker], [1, 0, 1, 1, 2])
+    assert.equal(m.i.players[0].detail, 'st Azad b Imran')
+    for (const protection of ['noBall', 'freeHit']) {
+      const immune = resolveShot({ delivery: { ...d, [protection]: true }, timing: 0.2 })
+      assert.equal(immune.wicket, null)
+      assert.equal(immune.stumping, undefined)
+    }
+  }
+})
+test('CPU footwork responds to match pressure before choosing its stroke', () => {
+  const m = game(5)
+  const pressure = game(5)
+  pressure.i.target = 72
+  let normal = 0,
+    urgent = 0
+  for (let seed = 0; seed < 500; seed++) {
+    const d = makeDelivery({ style: 'spin', seed })
+    normal += Number(!!attackSpin(m, d).advance)
+    urgent += Number(!!attackSpin(pressure, d).advance)
+    assert.equal(
+      attackSpin(m, d).advance,
+      attackSpin(m, makeDelivery({ style: 'spin', seed, line: -0.96 })).advance,
+    )
+  }
+  assert.ok(urgent > normal && normal > 0)
+})
+
+import { capture, highlights, loadClip } from '../src/highlights.js'
+import { chooseShot } from '../src/sim.js'
+import { changeEnds } from '../src/match.js'
+test('a full saved match replays both innings exactly without changing the score', () => {
+  const m = game(20)
+  let keeperChecks = 0,
+    handChanges = 0
+  const original = []
+  while (m.state !== 'final') {
+    if (m.state === 'interval') changeEnds(m)
+    const { batting, bowler } = current(m)
+    const seed = m.i.log.length * 8237 + 15
+    const input = { ...bowlingParams(m, bowler, cpuStyle(m, seed), seed), difficulty: 'club', seed }
+    if (batting) input.history = m.i.log
+    const raw = makeDelivery(input)
+    const d = seed % 3 ? stepOut(raw) : raw
+    const field = formation('auto', m.i.log, d.hand)
+    field[0].z = d.keeperZ
+    d.noBall = seed % 23 === 0
+    d.freeHit = !!m.i.freeHit
+    const shot = chooseShot({ delivery: d, fielders: field })
+    let r = resolveShot({ delivery: d, ...shot, fielders: field })
+    const calls = []
+    if (r.callRuns) {
+      calls.push([0, 0], [1, 0.393])
+      r = r.callRuns(0).callRuns(1, 0.393)
+    }
+    adjudicate(m, d, r)
+    const film = capture({ d, input, shot, field, calls, r }, m.i)
+    assert.equal(film.params.history, undefined)
+    record(m, r)
+    m.i.log.at(-1).film = film
+    if (r.wicket || r.boundary || film.close || m.state !== 'live') original.push({ d, r, field, bowler })
+    if (r.stumping) keeperChecks++
+    if (d.hand === -1) handChanges++
+  }
+  const saved = JSON.stringify(m)
+  const restored = JSON.parse(saved)
+  const clips = highlights(restored)
+  assert.equal(clips.length, original.length)
+  assert.ok(clips.length > 15 && handChanges > 10 && keeperChecks > 0)
+  clips.forEach((clip, index) => {
+    const state = loadClip(restored, clip)
+    const { d, r, field, bowler } = original[index]
+    assert.deepEqual(state.field, field)
+    assert.equal(state.bowler, bowler)
+    assert.deepEqual(state.d.contact, d.contact)
+    assert.equal(state.r.wicket, r.wicket)
+    assert.equal(state.r.duration, r.duration)
+    for (const t of [0, r.fieldTime, r.duration * 0.774, r.duration]) {
+      assert.deepEqual(state.r.at(t), r.at(t))
+    }
+  })
+  assert.equal(JSON.stringify(restored), saved)
+})
+
+import { progression, stand, worm } from '../src/analysis.js'
+test('run graph and current stand include extras without advancing the over', () => {
+  const m = game(10)
+  assert.ok(!/NaN|undefined/.test(worm(m, m.i)))
+  record(m, { runs: 2 })
+  record(m, { runs: 0, wicket: 'Bowled' })
+  record(m, { runs: 1, extra: 'Wide', legal: false })
+  record(m, { runs: 5, extra: 'No ball', batRuns: 4, legal: false })
+  record(m, { runs: 1 })
+  assert.deepEqual(
+    progression(m.i).map((b) => [b.balls, b.runs]),
+    [
+      [0, 0],
+      [1, 2],
+      [2, 2],
+      [2, 3],
+      [2, 8],
+      [3, 9],
+    ],
+  )
+  assert.deepEqual(stand(m.i), { balls: 1, runs: 7 })
+  assert.equal(progression(m.i)[2].wicket, 'Bowled')
+  assert.ok(worm(m, m.i).includes('LHR 9'))
+})

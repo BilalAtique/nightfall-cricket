@@ -525,3 +525,169 @@ test('a bowler attacks repeated leaves and adjusts the line to a favourite scori
   }
   assert.ok(attacked > 60 && cramp > 70)
 })
+
+test('changing guard preserves the delivered ball and classifies movement relative to the batter', () => {
+  for (const [style, rightLabel, leftLabel] of [
+    ['swing', 'Outswing', 'Inswing'],
+    ['seam', 'Away seamer', 'In seamer'],
+    ['spin', 'Leg break', 'Leg break'],
+  ]) {
+    const args = { ...stock, line: 0.36, direction: 1, style, speed: style === 'spin' ? 82 : 135 }
+    const right = makeDelivery(args)
+    const left = makeDelivery({ ...args, hand: -1 })
+    assert.equal(right.hand, 1)
+    assert.equal(left.hand, -1)
+    assert.equal(right.label, rightLabel)
+    assert.equal(left.label, leftLabel)
+    assert.equal(left.direction, right.direction)
+    assert.equal(left.swing, right.swing)
+    assert.equal(left.turn, right.turn)
+    for (const t of [0, 0.1, right.bounceTime, right.contactTime, right.wicketTime]) {
+      assert.deepEqual(left.at(t), right.at(t))
+    }
+  }
+})
+
+test('leg-side wide, pull, cut and sweep channels follow the striker’s guard', () => {
+  for (const hand of [1, -1]) {
+    const bowl = (line, options) => makeDelivery({ ...stock, hand, line: line * hand, ...options })
+    assert.equal(resolveShot({ delivery: bowl(-0.8), timing: null }).extra, 'Wide')
+    assert.equal(resolveShot({ delivery: bowl(0.8), timing: null }).extra, null)
+    const off = bowl(0.36, { length: 0 })
+    assert.equal(off.suggestedType, 'cut')
+    assert.equal(bowl(-0.36, { length: 0 }).suggestedType, 'pull')
+    assert.equal(bowl(-0.36, { style: 'spin', speed: 82 }).suggestedType, 'sweep')
+    assert.equal(bowl(0.36, { style: 'spin', speed: 82 }).suggestedType, 'drive')
+    const cut = (aim) => resolveShot({ delivery: off, timing: 0, aim, loft: true, type: 'cut' })
+    assert.ok(cut(1.2 * hand).quality > cut(-1.2 * hand).quality)
+  }
+})
+
+test('left-handed pads can save a bowled dismissal or concede LBW on the same physical line', () => {
+  for (const seed of [24, 93]) {
+    const delivery = makeDelivery({ seed, hand: -1 })
+    const r = resolveShot({ delivery, timing: null })
+    assert.ok(r.pad && r.padPoint.x > 0)
+    assert.deepEqual(r.padPoint, delivery.at(delivery.contactTime + r.padTime))
+    assert.equal(r.review.impact, 'In line')
+    assert.equal(r.review.wickets, 'Hitting')
+    if (seed === 24) {
+      assert.equal(r.review.pitching, 'In line')
+      assert.equal(r.wicket, 'LBW')
+    } else {
+      assert.ok(delivery.bounce.x > 0.1143)
+      assert.equal(r.review.reason, 'Pitched outside leg')
+      assert.equal(r.wicket, null)
+    }
+    const right = makeDelivery({ seed, line: delivery.line })
+    assert.equal(resolveShot({ delivery: right, timing: null }).wicket, 'Bowled')
+  }
+})
+
+test('late strokes and thin edges travel to the off side for either hand', () => {
+  for (const timing of [0.06, 0.12]) {
+    const strike = (hand) => resolveShot({ delivery: makeDelivery({ ...stock, hand }), timing, aim: 0 })
+    const right = strike(1)
+    const left = strike(-1)
+    assert.equal(left.edge, timing === 0.12)
+    assert.ok(right.aim > 0 && left.aim < 0)
+    near(left.aim, -right.aim)
+    near(left.at(0.02).x, -right.at(0.02).x)
+  }
+})
+
+test('explicit left-handed aim, interception and return stay in world space', () => {
+  const delivery = makeDelivery({ ...stock, hand: -1 })
+  const args = { delivery, timing: 0, aim: 0.7, type: 'drive' }
+  const p = resolveShot({ ...args, fielders: [] }).at(0.8)
+  assert.ok(p.x > 0)
+  const field = (x) => resolveShot({ ...args, fielders: [...defaultField().slice(0, 2), { x, z: p.z }] })
+  const r = field(p.x)
+  assert.equal(r.fielderIndex, 2)
+  assert.ok(r.fieldPoint.x > 0 && r.at(r.throwTime).x > 0)
+  near(r.at(r.duration).x, 0)
+  assert.equal(field(-p.x).fielderIndex, -1)
+})
+
+test('the CPU mirrors its stock field, pull and response to mixed-handed off-side attacks', () => {
+  const right = defaultField(12)
+  const left = defaultField(12, -1)
+  assert.deepEqual(left.slice(0, 2), right.slice(0, 2))
+  for (let i = 2; i < left.length; i++) assert.deepEqual(left[i], { x: -right[i].x, z: right[i].z })
+  const pull = (hand) => chooseShot({ delivery: makeDelivery({ ...stock, hand, length: 0 }), seed: 2 })
+  assert.equal(pull(-1).type, 'pull')
+  assert.ok(pull(-1).aim > 0)
+  near(pull(-1).aim, -pull(1).aim)
+  const cuts = (hands) => hands.map((hand) => ({ hit: true, angle: 1.4 * hand, hand }))
+  for (let seed = 1; seed <= 20; seed++) {
+    const a = makeDelivery({ seed, history: cuts([1, 1, 1]) })
+    const b = makeDelivery({ seed, history: cuts([-1, 1, -1]), hand: -1 })
+    near(b.line, -a.line)
+    near(b.length, a.length)
+  }
+})
+
+test('CPU settles in, conserves its final wicket and accelerates in the closing overs', () => {
+  const delivery = makeDelivery({ ...stock, difficulty: 'pro' })
+  function sample(options) {
+    let lofts = 0,
+      blocks = 0
+    for (let seed = 1; seed <= 500; seed++) {
+      const shot = chooseShot({ delivery, seed, left: 60, limit: 120, slot: 0, faced: 10, ...options })
+      lofts += shot.loft
+      blocks += shot.type === 'defend'
+    }
+    return { lofts, blocks }
+  }
+  const middle = sample({})
+  const start = sample({ left: 110 })
+  const end = sample({ left: 4 })
+  const fresh = sample({ faced: 0 })
+  const lastPair = sample({ wickets: 9 })
+  assert.ok(start.lofts > middle.lofts && end.lofts > start.lofts)
+  assert.ok(fresh.lofts < middle.lofts && fresh.blocks > middle.blocks)
+  assert.ok(lastPair.lofts < middle.lofts && lastPair.blocks > middle.blocks)
+  assert.ok(sample({ left: 2, limit: 12, wickets: 9 }).lofts > lastPair.lofts)
+})
+
+test('an established opener places and times the same deliveries better than a tailender', () => {
+  const total = (slot) => {
+    let runs = 0,
+      error = 0
+    for (let seed = 1; seed <= 500; seed++) {
+      const delivery = makeDelivery({ seed, difficulty: 'pro' })
+      const attempt = chooseShot({ delivery, slot, faced: 10, left: 42, limit: 120 })
+      error += Math.abs(attempt.timing)
+      runs += resolveShot({ delivery, ...attempt }).runs
+    }
+    return { runs, error }
+  }
+  const opener = total(0)
+  const tailender = total(10)
+  assert.ok(opener.runs > tailender.runs && opener.error < tailender.error)
+})
+
+test('CPU plays for a winning single or a necessary six, even with nine wickets down', () => {
+  const delivery = makeDelivery(stock)
+  const wide = makeDelivery({ ...stock, line: 1 })
+  for (let seed = 1; seed <= 100; seed++) {
+    const pick = (need, left, ball = delivery) =>
+      chooseShot({
+        delivery: ball,
+        seed,
+        slot: 10,
+        wickets: 9,
+        faced: 0,
+        left,
+        requiredRate: (6 * need) / left,
+      })
+    const single = pick(1, 1)
+    assert.notEqual(single.type, 'defend')
+    assert.equal(single.loft, false)
+    assert.equal(pick(1, 1, wide).timing, null)
+    assert.equal(pick(6, 1).loft, true)
+    assert.equal(pick(11, 2).loft, true)
+    assert.notEqual(pick(4, 1).type, 'defend')
+    assert.deepEqual(pick(7, 4), pick(7, 4))
+  }
+})

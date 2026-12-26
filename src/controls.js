@@ -4,7 +4,7 @@ import { btn, icon } from './art.js'
 import { score } from './screens.js'
 import { defaultField } from './sim.js'
 
-export function formation(kind, logs) {
+export function formation(kind, logs, hand = 1) {
   const field = defaultField()
   const recent = logs.filter((x) => x.hit).slice(-3)
   if (kind === 'deep' || (kind === 'auto' && recent.filter((x) => Math.abs(x.angle) < 0.27).length > 1)) {
@@ -16,10 +16,11 @@ export function formation(kind, logs) {
     field[8] = { x: -6, z: 2 }
     field[10] = { x: -6, z: 8 }
   } else if (kind === 'auto' && recent.length > 1) {
-    const angle = recent.at(-1).angle
+    const angle = recent.at(-1).angle * hand
     if (Math.abs(angle) > 0.3)
       field[angle > 0 ? 10 : 8] = { x: 55 * Math.sin(angle), z: 7 - 55 * Math.cos(angle) }
   }
+  if (hand === -1) for (const p of field.slice(2)) p.x *= -1
   return field
 }
 const map = (
@@ -49,8 +50,9 @@ export function controls(g, m) {
         ? map(g) +
           `
    ${btn('stroke', g.stroke === 'auto' ? 'Auto shot' : g.stroke, 'swap', 'stroke')}
+   ${g.d?.style === 'spin' ? '<button class="advance stroke" data-do="advance" aria-pressed="' + Boolean(g.d.advance) + '">' + icon('swap') + (g.d.advance ? 'Advancing' : 'Step out') + '</button>' : ''}
    <div id="swing"><button data-hit="defend">Block</button><button data-hit="loft">${icon('bat')}Loft</button><button data-hit="ground">${icon('bat')}Ground</button></div>
-   <div class="prompt" id="start"><span>${g.prefs.guide === 'on' ? 'Tap Ground or Loft in the green zone' : 'Watch the ball and time your shot'}</span>${btn('ready', 'Ready', 'play', 'primary')}</div>`
+   <div class="prompt" id="start"><span>${g.d?.advance ? 'Meet it early · Watch for the stumping' : g.prefs.guide === 'on' ? 'Tap Ground or Loft in the green zone' : 'Watch the ball and time your shot'}</span>${btn('ready', 'Ready', 'play', 'primary')}</div>`
         : `<div class="styles">
    ${plan}${styles.map((s) => btn('style:' + s, s === 'spin' && spin ? (bowler === 8 ? 'Leg break' : 'Off break') : styleNames[s], null, g.style === s ? 'active' : '')).join('')}</div>
    <div class="attackControl">${change ? btn('attack', fieldTeam.players[bowler] + ' · ' + role, 'swap') : '<span>' + role + '</span>'}</div>
@@ -85,7 +87,7 @@ export function feedback(g, m) {
     g.batting && r.hit && !r.wicket ? g.shot.type : '',
   ].filter(Boolean)
   return `<div class="result enter"><div class="resultName ${r.wicket ? 'red' : ''}">${big}</div><div class="reason">${label} <i>/</i> ${stat}</div>${notes.length ? `<div class="extra">${notes.join(' / ')}</div>` : ''}</div>
-   <div class="post enter">${btn('replay', 'Replay', 'replay')}${r.runMargin != null && Math.abs(r.runMargin) < 0.45 ? btn('creaseCheck', 'Run check', 'target') : ''}${btn('track', r.review ? 'LBW check' : 'Tracking', 'target')}${btn('next', m.state === 'live' ? 'Next ball' : m.state === 'interval' ? 'Innings break' : 'Result', 'next', 'primary')}</div>`
+   <div class="post enter">${btn('replay', 'Replay', 'replay')}${r.stumping || (r.runMargin != null && Math.abs(r.runMargin) < 0.45) ? btn('creaseCheck', r.stumping ? 'Stump check' : 'Run check', 'target') : ''}${btn('track', r.review ? 'LBW check' : 'Tracking', 'target')}${btn('next', m.state === 'live' ? 'Next ball' : m.state === 'interval' ? 'Innings break' : 'Result', 'next', 'primary')}</div>`
 }
 
 export function tactics(g) {

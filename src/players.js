@@ -83,7 +83,7 @@ function body(rig, x, y, z, yaw, lean, roll, look, tilt, headRoll = 0) {
   rig.head.rotation.set(tilt, look, headRoll, 'YXZ')
 }
 
-function arm(rig, i, target, pole, bat = null) {
+function arm(rig, i, target, pole, bat = null, elbow) {
   const [, , hand] = rig.arms[i]
   const sign = i * 2 - 1
   const shoulder = v(sign * 0.193, 0.47, 0)
@@ -92,6 +92,10 @@ function arm(rig, i, target, pole, bat = null) {
   if (!bat) {
     const reach = v().subVectors(target, shoulder)
     if (reach.lengthSq() > 0.68 ** 2) target = reach.setLength(0.68).add(shoulder)
+  }
+  if (elbow != null) {
+    const axis = v().subVectors(target, shoulder).normalize()
+    pole.set(Math.cos(elbow), Math.sin(elbow), 0).applyQuaternion(transport.setFromUnitVectors(forward, axis))
   }
   if (i) rig.hand.position.copy(target)
   limb(rig.arms[i], shoulder, target, pole, v(0, 0, -1).applyQuaternion(rig.torso.quaternion), 0.315, 0.348)
@@ -122,7 +126,7 @@ function curve(t, keys) {
   )
 }
 
-function hold(rig, grip, blade, faceAngle = 0) {
+function hold(rig, grip, blade, faceAngle = 0, elbows) {
   const bat = rig.bat
   blade.normalize()
   // Keep both the handle and the willow outside the helmet as the wrists
@@ -149,7 +153,8 @@ function hold(rig, grip, blade, faceAngle = 0) {
     const wrist = v()
       .copy(grip)
       .addScaledVector(blade, (i * 2 - 1) * 0.056)
-    arm(rig, i, wrist, i ? v(0.65, -0.48, 1) : v(-0.6, 0.12, -1), bat)
+    const pole = i ? v(0.65, -0.48, 1) : v(-0.6, 0.12, -1)
+    arm(rig, i, wrist, pole, bat, elbows?.[i])
   }
 }
 
@@ -172,7 +177,7 @@ function batting(rig, t, opts, breath) {
   const tap = Math.max(0, -breath) ** 4
   body(
     rig,
-    shift * stride * 0.8,
+    shift * stride * 0.8 + 0.029 * tap,
     0.845 +
       breath * 0.008 -
       tap * 0.024 +
@@ -227,11 +232,16 @@ function batting(rig, t, opts, breath) {
   const settle = Math.sin(t * PI * 2) * 0.025
   const cut = type === 'cut',
     across = Math.sin(aim)
-  const endX = block ? hands.x : -0.26 + 0.36 * across + (cut ? 0.28 : 0)
+  const endX = block ? hands.x + 0.172 * (1 - ramp(x, -0.35, 0.06)) : -0.26 + 0.36 * across + (cut ? 0.28 : 0)
   const endY = block ? hands.y + 0.012 : 1.53 + (loft ? 0.24 : 0) - 0.21 * low
   const endZ = block ? hands.z : -0.426 - 0.098 * Math.cos(aim)
   const grip = curve(t, [
-    [0, 0.397, 0.812 + breath * 0.023 - tap * 0.092, 0.039 + breath * 0.044],
+    [
+      0,
+      0.397 + 0.068 * Math.max(0, -breath) ** 2,
+      0.812 + breath * 0.023 - tap * 0.092,
+      0.039 + breath * 0.044,
+    ],
     [0.14, 0.44, 0.933, 0.17],
     [0.297, 0.48 + shift * 0.32, (block ? 0.946 : 1.061) + 0.14 * high, block ? 0.071 : 0.202],
     [
@@ -267,7 +277,232 @@ function batting(rig, t, opts, breath) {
     [0.739, block ? strike.x : -0.63 + 0.55 * across, block ? strike.y : 0.825, block ? strike.z : 0.349],
     [1, block ? strike.x : -0.58 + 0.55 * across, block ? strike.y : 0.61, block ? strike.z : 0.64],
   ])
-  hold(rig, grip, direction, aim * hit * 0.59 - 0.34 * back + settle)
+  const angle = aim * hit * 0.59 - 0.34 * back + settle
+  hold(rig, grip, direction, angle)
+  return angle
+}
+
+function elbowAngles(rig) {
+  return rig.arms.map(([upper, lower]) => {
+    const axis = v(0, 0.348 * lower.scale.y, 0)
+      .applyQuaternion(lower.quaternion)
+      .add(lower.position)
+      .sub(upper.position)
+      .normalize()
+    const pole = v().subVectors(lower.position, upper.position)
+    pole.applyQuaternion(transport.setFromUnitVectors(axis, forward))
+    return Math.atan2(pole.y, pole.x)
+  })
+}
+
+// A missed stroke can end at any point in its follow-through. Capture its
+// targets once per evaluation so replays can seek in either direction.
+function finishOfShot(rig, opts, release) {
+  // Lock the elbow twist to the end of the recovery. Recalculating it from
+  // each moving wrist can flip a bent elbow as the hands pass the shoulder.
+  if (!rig.recovered) {
+    advance(rig, 0.67, {}, true)
+    rig.recovered = elbowAngles(rig)
+  }
+  const angle = batting(rig, clamp(opts.fromShot), opts, 0)
+  const { torso, head, bat } = rig
+  return {
+    angle,
+    elbows: elbowAngles(rig).map((start, i) => {
+      const turn = rig.recovered[i] - start
+      return start + release * Math.atan2(Math.sin(turn), Math.cos(turn))
+    }),
+    body: [
+      torso.position.x,
+      torso.position.y,
+      torso.position.z,
+      torso.rotation.y,
+      torso.rotation.x,
+      torso.rotation.z,
+      head.rotation.y,
+      head.rotation.x,
+      head.rotation.z,
+    ],
+    shoes: rig.legs.map(([, , shoe]) => [
+      shoe.position.x,
+      shoe.position.y - 0.095 - Math.max(0, -0.145 * Math.sin(shoe.rotation.x)),
+      shoe.position.z,
+      shoe.rotation.y,
+      shoe.rotation.x,
+    ]),
+    grip: v().copy(bat.position),
+    blade: v(0, -1, 0).applyQuaternion(bat.quaternion),
+  }
+}
+
+// Two short skips to attack spin. The caller moves the root by
+// distance * smooth(t) along the pitch over 0.53 seconds. Footfalls are
+// specified in pitch space so planted boots stay fixed during acceleration.
+function advance(rig, t, opts, retreat) {
+  const u = retreat ? 1 - t : t
+  const distance = opts.distance ?? 1.18
+  const release = ramp(t, 0, 0.67)
+  const shot = retreat && opts.fromShot != null && release < 1 ? finishOfShot(rig, opts, release) : null
+  if (shot && !t) return
+  const motion = Math.sin(PI * u)
+  const bounce = Math.sin(PI * 4 * u - 1.34) * motion
+  const trunk = [
+    0.026 * bounce,
+    0.845 + 0.037 * bounce - 0.021 * motion,
+    -0.015 + (retreat ? 0.04 : -0.07) * motion,
+    -1.19 + 0.207 * motion,
+    -0.33 + (retreat ? 0.135 : -0.027) * motion,
+    -0.047 + 0.059 * motion,
+    -0.15 + 0.102 * motion,
+    -0.16 + 0.06 * motion,
+    0.075 - 0.042 * motion,
+  ]
+  if (shot) trunk.forEach((x, i) => (trunk[i] = mix(shot.body[i], x, release)))
+  if (shot) trunk[1] -= 0.132 * Math.sin(PI * ramp(t, 0, 0.37))
+  body(rig, ...trunk)
+
+  for (let i = 0; i < 2; i++) {
+    // In reverse the rear shoe clears the popping crease in flight, then
+    // grounds behind the line at t = 0.82. This also times stumpings.
+    const first = i ? ramp(u, 0.18, 0.605) : ramp(u, 0.008, 0.416)
+    const second = i ? ramp(u, 0.7, 0.986) : ramp(u, 0.505, 0.874)
+    const anchor = i ? 0.736 : 0.546
+    const step = first * anchor + second * (1 - anchor)
+    const lift = Math.sin(PI * first) + Math.sin(PI * second)
+    const target = [
+      i ? 0.03 + 0.044 * lift : -0.047 - 0.024 * lift,
+      (i ? 0.106 : 0.087) * lift,
+      i ? 0.224 : -0.246,
+      i ? -1.46 + 0.19 * lift : -0.83 + 0.34 * lift,
+      -0.21 * lift,
+    ]
+    if (shot) target.forEach((x, k) => (target[k] = mix(x, shot.shoes[i][k], second)))
+    target[2] += (smooth(u) - step) * distance
+    leg(rig, i, ...target)
+  }
+
+  const grip = v(0.397 + 0.057 * motion, 0.812 + 0.15 * motion + 0.032 * bounce, 0.039 + 0.077 * motion)
+  const blade = v(0.078 + 0.15 * motion, -0.861 + 0.56 * motion, 0.486 + 0.407 * motion)
+  if (shot) {
+    // Bring the handle around the front of the body, clear of the helmet.
+    const arc = Math.sin(PI * release)
+    grip.lerp(shot.grip, 1 - release)
+    grip.x += 0.265 * arc
+    blade.lerp(shot.blade, 1 - release)
+    if (opts.type === 'defend') {
+      grip.y += 0.14 * arc
+      grip.z -= 0.384 * arc
+      blade.y -= 0.445 * arc
+    } else {
+      // Clear the face grille before lowering the blade behind the body.
+      blade.x += 0.37 * arc
+      blade.y += 0.38 * arc
+      blade.z -= 0.91 * Math.sin(PI * ramp(t, 0, 0.56))
+      grip.y -= 0.298 * Math.sin(PI * ramp(t, 0, 0.535))
+      grip.z -= 0.24 * arc + 0.328 * Math.sin(PI * ramp(t, 0, 0.38))
+    }
+    blade.x += 0.31 * arc
+  }
+  hold(rig, grip, blade, shot ? shot.angle * (1 - release) : 0, shot?.elbows)
+}
+
+// Local metres from the final guard, over 3.2 seconds. The caller applies
+// the root's signed scale to these offsets, including for left-handers.
+export function walkInOffset(t) {
+  if (t >= 0.73) return { x: 0, z: 0 }
+  const u = clamp(t / 0.73)
+  return {
+    x: -0.7 * (1 - ramp(u, 0.46, 1)),
+    z: 2.45 * (u < 0.8 ? 1 - u / 0.9 : (1 - u) ** 2 / 0.36),
+  }
+}
+
+// Each shoe remains at its pitch coordinate until the other foot lands.
+// [lift-off, landing, x, z, yaw] in the same frame as walkInOffset.
+const walkSteps = [
+  [
+    [0, 0, -0.797, 2.65, 0.06],
+    [0.035, 0.17, -0.795, 1.57, 0.06],
+    [0.315, 0.45, -0.55, 0.47, -0.49],
+    [0.595, 0.73, -0.047, -0.246, -0.83],
+  ],
+  [
+    [0, 0, -0.597, 2.218, -0.06],
+    [0.175, 0.31, -0.568, 1.04, -0.17],
+    [0.455, 0.59, 0.03, 0.224, -1.46],
+  ],
+]
+
+function walkIn(rig, t) {
+  if (t >= 0.78) {
+    // Dip the shoulder and ground the toe, then join stance at zero breath.
+    batting(rig, 0, {}, -(Math.sin((PI * (t - 0.78)) / 0.22) ** 2))
+    return
+  }
+  const offset = walkInOffset(t)
+  const phase = (PI * (t - 0.03)) / 0.14
+  const stride = Math.cos(phase)
+  const turn = ramp(t, 0.34, 0.73)
+  const settle = ramp(t, 0.52, 0.78)
+  const walk = 1 - settle
+  body(
+    rig,
+    0.025 * Math.sin(phase) * walk,
+    mix(0.902 - 0.025 * Math.cos(phase * 2), 0.845, settle) - 0.024 * Math.sin(PI * settle),
+    -0.015 * settle,
+    -1.19 * turn + 0.09 * walk * stride,
+    mix(-0.082, -0.33, settle),
+    -0.047 * settle - 0.025 * walk * Math.sin(phase),
+    -0.15 * settle - 0.47 * Math.sin(PI * ramp(t, 0.17, 0.78)),
+    -0.058 - 0.102 * settle - 0.33 * Math.sin(PI * ramp(t, 0.36, 0.78)),
+    0.075 * settle,
+  )
+  for (let i = 0; i < 2; i++) {
+    const steps = walkSteps[i]
+    let j = 1
+    while (j < steps.length - 1 && t > steps[j][1]) j++
+    const a = steps[j - 1],
+      b = steps[j]
+    const step = clamp((t - b[0]) / (b[1] - b[0]))
+    const u = smooth(step)
+    const lift = Math.sin(PI * step)
+    leg(
+      rig,
+      i,
+      mix(a[2], b[2], u) - offset.x,
+      0.082 * lift ** 1.45,
+      mix(a[3], b[3], u) - offset.z,
+      mix(a[4], b[4], u),
+      -0.4 * Math.sin(1.7 * PI * step) * lift,
+    )
+  }
+
+  // Carry one-handed, turning the blade through vertical as the top hand
+  // comes across to take the handle. The wrists meet at the stance grip.
+  const join = ramp(t, 0.43, 0.715)
+  const grip = v(0.323 + 0.088 * turn, 0.88 + 0.025 * stride, -0.071 - 0.127 * stride).lerp(
+    v(0.397, 0.812, 0.039),
+    settle,
+  )
+  grip.x += 0.056 * Math.sin(PI * settle)
+  const blade = v(0.175, -0.72 + 0.1 * stride, -0.58 - 0.09 * stride)
+    .lerp(v(0.078, -0.861, 0.486), ramp(t, 0.48, 0.78))
+    .normalize()
+  const up = v().copy(blade).negate()
+  rig.bat.position.copy(grip)
+  frame(rig.bat, up, v().crossVectors(v(1, 0, 0), up))
+  arm(rig, 1, v().copy(grip).addScaledVector(blade, 0.056), v(0.65, -0.48, 1), rig.bat)
+  const free = v(-0.274, 0.804 + 0.052 * stride, -0.104 + 0.19 * stride).lerp(
+    v().copy(grip).addScaledVector(blade, -0.056),
+    join,
+  )
+  free.z -= 0.25 * Math.sin(PI * join)
+  arm(rig, 0, free, v(-0.6, -0.42, 0.79).lerp(v(-0.6, 0.12, -1), join))
+  const glove = rig.arms[0][2]
+  if (glove) {
+    glove.rotation.set(0.8 - 0.36 * stride, 0.28, -0.1)
+    glove.quaternion.slerp(rig.bat.quaternion, join)
+  }
 }
 
 // The right arm describes a full circle behind the body in the delivery
@@ -740,6 +975,8 @@ function salute(rig, t) {
   if (rig.arms[1][2]) rig.arms[1][2].quaternion.copy(rig.bat.quaternion)
 }
 
+const forward = new Vector3(0, 0, -1)
+const transport = new Quaternion()
 const identity = new Quaternion()
 
 export function createPlayer(options = {}) {
@@ -758,6 +995,9 @@ export function createPlayer(options = {}) {
     if (rig.openHand) rig.openHand.scale.y = 1
     if (role === 'umpire' && signals.has(action)) signal(rig, action, clamp(t))
     else if (rig.bat && action === 'salute') salute(rig, clamp(t))
+    else if (rig.bat && action === 'walkIn') walkIn(rig, clamp(t))
+    else if (rig.bat && (action === 'charge' || action === 'retreat'))
+      advance(rig, clamp(t), opts, action === 'retreat')
     else if (action === 'run') running(rig, t, opts)
     else if (action === 'bowl') bowling(rig, clamp(t), opts)
     else if (rig.bat && (action === 'stance' || action === 'shot')) {

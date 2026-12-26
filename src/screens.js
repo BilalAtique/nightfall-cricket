@@ -1,3 +1,6 @@
+import { worm, stand } from './analysis.js'
+import { highlights } from './highlights.js'
+import { venues, stance } from './lineup.js'
 import { profile, options, usage, canBowl } from './bowling.js'
 import { roundName } from './cup.js'
 import { icon, ib, btn, logo, crest } from './art.js'
@@ -41,7 +44,7 @@ export function setup(c) {
   return `<section class="sheet setup">${header('Match setup')}
     <div class="split">
     <section class="versus"><div class="teams">${team('home', 'Your team')}<em>vs</em>${team('away', c.mode === 'cup' ? 'First rival' : 'Opponent')}</div>
-    <div class="venue">${btn('venue', c.venue === 'pavilion' ? 'Willow Park' : 'Crescent Oval', 'swap')} <b>/</b> ${btn('lighting', c.day === 'day' ? 'Day match' : 'Night match', 'swap')}</div>
+    <div class="venue">${btn('venue', venues[c.venue], 'swap')} <b>/</b> ${btn('lighting', c.day === 'day' ? 'Day match' : 'Night match', 'swap')}</div>
     <div class="surfaces">${group('Pitch', 'pitch', c.pitch, { balanced: 'Balanced', green: 'Green', dry: 'Dry' })}
     <small>${surface(c)}</small></div></section>
     <aside>${group('Format', 'mode', c.mode, { chase: 'Chase', match: 'Match', cup: 'Cup' })}
@@ -60,7 +63,7 @@ export function settings(p) {
 export function help() {
   return `<h2>How to play</h2>
     <article>${icon('target')}<div><h4>Pick your gap</h4>Drag on the field map to aim between the white fielders. Aim stays set. Drive full balls straight. Aim square for short balls. Tap Auto Shot to choose your stroke.</div></article>
-    <article>${icon('bat')}<div><h4>Time your swing</h4>Tap Ready. When the marker reaches green, tap Ground for control or Loft for power. Block protects your wicket. You can also swipe on the field, lifting your finger in green. A longer swipe lofts it.</div></article>
+    <article>${icon('bat')}<div><h4>Time your swing</h4>Tap Ready. When the marker reaches green, tap Ground for control or Loft for power. Block protects your wicket. You can also swipe on the field, lifting your finger in green. A longer swipe lofts it. Against spin, Step out gives drives more power but risks a stumping.</div></article>
     <article>${icon('ball')}<div><h4>Bowl to a plan</h4>Pick a delivery and move the target on the pitch map. Tap Bowl, then Release in the green zone. Tap the field button to reposition your fielders.</div></article>
     <p>Tap the bowler before an over to change the attack. Pick Call runs in Settings to send your batters or cancel an unstarted run. Tap the score for the innings and wagon wheel. After each ball, tap Tracking to inspect the flight.</p>
     ${btn('close', 'Got it', null, 'primary')}`
@@ -102,7 +105,7 @@ export function score(m, completed = false) {
   <span>${overs(i.balls)}${practice ? '' : ' (' + c.overs + ')'}</span><em>${head}</em></div>
   <div class="line sub"><span>${s.name}* <b>${s.runs} (${s.balls})</b></span>${practice ? '' : `<span>${p.name} <b>${p.runs} (${p.balls})</b></span>`}
   <div class="marks">${marks.map((x) => `<i class="${x.wicket ? 'red' : x.boundary ? 'lime' : ''}">${x.wicket ? 'W' : x.extra === 'No ball' ? 'Nb' : x.extra === 'Wide' ? 'Wd' : x.extra === 'Bye' ? 'B' : x.extra ? 'Lb' : x.runs || '•'}</i>`).join('')}</div></div></button>
-  <div class="bowler"><b>${batting ? 'Bowler' : 'Bowling'} &nbsp; ${f.players[last?.bowler ?? bowler]}</b><small id="delivery"> ${i.freeHit ? 'Free hit' : m.cup ? roundName(m.cup.history.length - Number(!!m.roundDone)) : practice ? 'Training' : formats[c.mode]} / ${c.difficulty}</small></div>
+  <div class="bowler"><b>${batting ? 'Bowler' : 'Bowling'} &nbsp; ${f.players[last?.bowler ?? bowler]}</b><small id="delivery">${stance(m) === -1 && !completed ? 'LHB · ' : ''}${i.freeHit ? 'Free hit' : m.cup ? roundName(m.cup.history.length - Number(!!m.roundDone)) : practice ? 'Training' : formats[c.mode]} / ${c.difficulty}</small></div>
   ${ib('pause', 'pause', 'Pause')}</div>`
 }
 export function wheel(i) {
@@ -114,7 +117,10 @@ export function wheel(i) {
     })
   return `<svg class="wheel" viewBox="0 0 200 200"><circle cx="100" cy="100" r="98" fill="#113740" stroke="#649692"/><circle cx="100" cy="100" r="43" fill="#17464a" stroke="#679792" stroke-dasharray="4 4"/><rect x="96" y="86" width="8" height="28" fill="#b39e73"/>${shots.join('')}</svg>`
 }
-export function scorecard(m, i, pitch = false) {
+export function scorecard(m, i, chart = 0) {
+  const pitch = chart === 1
+  const partnership = stand(i)
+  const progress = chart === 2
   const players = i.players.filter((p, n) => p.balls || p.out || n === i.striker || n === i.partner)
   const tabs = m.first ? [m.first, m.i] : [m.i]
   return `<section class="sheet card">${header('Scorecard', 'close')}
@@ -122,10 +128,10 @@ export function scorecard(m, i, pitch = false) {
     <div class="tabs">${tabs.map((k, j) => btn('tab:' + j, teams[k.team].code + ' &nbsp; ' + k.runs + '/' + k.wickets, null, i === k ? 'selected' : '')).join('')}<span>${overs(i.balls)} overs</span></div>
     <table><thead><tr><th>Batter</th><th></th><th>R</th><th>B</th><th>4s</th><th>6s</th><th>SR</th></tr></thead><tbody>
     ${players.map((p) => `<tr><td>${p.name}${p === i.players[i.striker] && !p.out ? '*' : ''}</td><td>${p.detail || p.out || 'Not out'}</td><td>${p.runs}</td><td>${p.balls}</td><td>${p.fours}</td><td>${p.sixes}</td><td>${p.balls ? ((100 * p.runs) / p.balls).toFixed(1) : '–'}</td></tr>`).join('')}</tbody></table>
-    <p>Extras &nbsp; ${i.extras} &nbsp; / &nbsp; Run rate &nbsp; ${rate(i.runs, i.balls)}</p>
+    <p>Extras &nbsp; ${i.extras} &nbsp; / &nbsp; Run rate &nbsp; ${rate(i.runs, i.balls)}${i.wickets < 10 && m.c.mode !== 'nets' ? ' &nbsp; / &nbsp; Partnership &nbsp; ' + partnership.runs + ' (' + partnership.balls + ')' : ''}</p>
     ${bowlingTable(m, i)}
     ${falls(i)}
-    </div><div class="wagon">${btn('chart', pitch ? 'Pitch map' : 'Wagon wheel', 'swap')}${pitch ? pitchMap(i) : wheel(i)}<div class="legend"><span>${pitch ? 'Other' : 'Runs'}</span><span>Four</span><span>Six</span><span>Out</span></div></div></div></section>`
+    </div><div class="wagon">${btn('chart', progress ? 'Run graph' : pitch ? 'Pitch map' : 'Wagon wheel', 'swap')}${progress ? worm(m, i) : `${pitch ? pitchMap(i) : wheel(i)}<div class="legend"><span>${pitch ? 'Other' : 'Runs'}</span><span>Four</span><span>Six</span><span>Out</span></div>`}</div></div></section>`
 }
 export function summary(m) {
   const { i, c } = m,
@@ -150,7 +156,7 @@ export function summary(m) {
           `<div>${crest(k.team, teams[k.team])}<b>${teams[k.team].code}</b><strong>${k.runs}/${k.wickets}</strong><span>(${overs(k.balls)})</span></div>`,
       )
       .join('')}${c.mode === 'chase' ? `<div>Target &nbsp; <strong>${i.target}</strong></div>` : ''}</div>
-    <div class="actions">${btn('card', 'Scorecard', 'card')}${btn('home', 'Home', 'home')}${interval ? btn('switch', 'Next innings', 'play', 'primary') : m.cup ? btn('standings', 'Standings', 'trophy', 'primary') : btn('rematch', 'Rematch', 'play', 'primary')}</div></section>`
+    <div class="actions finishing">${btn('card', 'Scorecard', 'card')}${highlights(m).length ? btn('clips', 'Highlights', 'replay') : ''}${btn('home', 'Home', 'home')}${interval ? btn('switch', 'Next innings', 'play', 'primary') : m.cup ? btn('standings', 'Standings', 'trophy', 'primary') : btn('rematch', 'Rematch', 'play', 'primary')}</div></section>`
 }
 
 export function standings(m) {
@@ -224,7 +230,7 @@ export function attack(m) {
 }
 export function toss(c, result) {
   const coin = result?.face
-  return `<section class="end toss"><label>${c.venue === 'pavilion' ? 'Willow Park' : 'Crescent Oval'} &nbsp; / &nbsp; ${c.pitch} pitch</label>
+  return `<section class="end toss"><label>${venues[c.venue]} &nbsp; / &nbsp; ${c.pitch} pitch</label>
   <div class="coin ${coin ? 'tossed' : ''}">${coin ? coin[0].toUpperCase() : logo}</div>
   <h2>${!coin ? 'Call the toss' : coin + ' · ' + teams[result.won ? c.home : c.away].city + ' win'}</h2>
   <p>${!coin || result.won ? surface(c) : teams[c.away].city + ' choose to ' + (result.first === 'bowl' ? 'bat' : 'bowl') + ' first.'}</p>
@@ -248,8 +254,8 @@ export function opener(m, player = false) {
     { battingTeam: t, fieldTeam: f, need, left, striker } = current(m)
   return `<div class="networkTag">${logo}<span>LIVE</span></div>
     <div class="matchIntro enter">${crest(m.i.team, t)}
-      <div><label>${player ? t.city + ' / Opening batter' : (c.venue === 'pavilion' ? 'Willow Park' : 'Crescent Oval') + ' / ' + (m.cup ? roundName(m.cup.history.length) : formats[c.mode])}</label>
+      <div><label>${player ? t.city + ' / ' + (stance(m) === -1 ? 'Left' : 'Right') + '-hand bat' : venues[c.venue] + ' / ' + (m.cup ? roundName(m.cup.history.length) : formats[c.mode])}</label>
       <h2>${player ? striker.name : t.city + ' v ' + f.city}</h2>
-      <p>${player ? (need ? need + ' needed from ' + left + ' balls' : 'Batting first · ' + c.overs + ' overs') : (c.day === 'day' ? 'Day' : 'Night') + ' match · ' + c.pitch + ' pitch'}</p></div></div>
+      <p>${player ? (need ? need + ' needed from ' + left + ' balls' : m.i.log.length ? 'No. ' + (m.i.striker + 1) + ' · ' + m.i.runs + '/' + m.i.wickets : 'Batting first · ' + c.overs + (c.overs === 1 ? ' over' : ' overs')) : (c.day === 'day' ? 'Day' : 'Night') + ' match · ' + c.pitch + ' pitch'}</p></div></div>
     ${btn('openPlay', 'Skip', 'skip', 'skip')}`
 }

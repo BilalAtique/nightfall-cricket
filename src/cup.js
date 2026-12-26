@@ -2,7 +2,7 @@ import { bowlingParams, cpuStyle, bowlerFor } from './bowling.js'
 // A six-team single round robin. The first two on points and net run rate
 // meet again in the final. Tied finals go to a one-over decider.
 import { start, current, record, changeEnds, teams, verdict, adjudicate } from './match.js'
-import { makeDelivery, resolveShot, chooseShot } from './sim.js'
+import { attackSpin, makeDelivery, resolveShot, chooseShot } from './sim.js'
 
 export function newCup(c) {
   const ids = [c.home, c.away, ...teams.map((_, i) => i).filter((i) => i !== c.home && i !== c.away)]
@@ -41,17 +41,24 @@ function cpuGame(config, home, away, seed) {
   const game = start({ ...config, mode: 'match', home, away, first: 'bat' })
   while (game.state !== 'final') {
     if (game.state === 'interval') changeEnds(game)
-    const { need, left } = current(game)
-    const delivery = makeDelivery({
-      ...bowlingParams(game, bowlerFor(game), cpuStyle(game, seed), seed),
-      seed: seed++,
-      difficulty: config.difficulty,
-      history: game.i.log,
-    })
+    const { need, left, limit, striker } = current(game)
+    const delivery = attackSpin(
+      game,
+      makeDelivery({
+        ...bowlingParams(game, bowlerFor(game), cpuStyle(game, seed), seed),
+        seed: seed++,
+        difficulty: config.difficulty,
+        history: game.i.log,
+      }),
+    )
     delivery.freeHit = !!game.i.freeHit
     delivery.noBall = !!game.i.log.length && Math.abs(delivery.seed % 83) === 8
     const choice = chooseShot({
       delivery,
+      slot: game.i.striker,
+      faced: striker.balls,
+      left,
+      limit,
       history: game.i.log,
       wickets: game.i.wickets,
       previous: game.previous,

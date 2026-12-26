@@ -55,7 +55,7 @@ export function tracking({ d, r, side = false }) {
         ${[-10.06, -8.84, 8.84, 10.06].map(line).join('')}
         ${stumps}${trace(0, event, false, true)}${trace(0, event)}
         ${event < d.wicketTime ? trace(event, d.wicketTime, true) : ''}
-        ${mark(d.bounce, '#c0fa3f', 'Pitch', false)}
+        ${d.bounceTime > event ? '' : mark(d.bounce, '#c0fa3f', 'Pitch', false)}
         ${event < d.wicketTime ? mark(point, '#fff', r.pad ? 'Pad' : 'Bat', true) : ''}
         ${mark(d.wicket, '#ffc26b', '', false)}
       </svg>

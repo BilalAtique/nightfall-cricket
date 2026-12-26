@@ -102,7 +102,7 @@ class Part {
   }
 }
 
-function jerseyTexture({ primary, secondary, name, number, team, low, official }) {
+function jerseyTexture({ primary, secondary, name, number, team, low, official, hand }) {
   if (typeof document === 'undefined') return null
   const canvas = document.createElement('canvas')
   canvas.width = low ? 512 : 1024
@@ -223,6 +223,13 @@ function jerseyTexture({ primary, secondary, name, number, team, low, official }
   const map = new T.CanvasTexture(canvas)
   map.colorSpace = T.SRGBColorSpace
   map.anisotropy = 4
+  if (hand === -1) {
+    // The world mirrors the rig. Reflect the texture about the middle of
+    // each shirt panel (u = 1/4 and 3/4), keeping the side seams continuous.
+    map.wrapS = T.RepeatWrapping
+    map.repeat.x = -1
+    map.offset.x = 0.5
+  }
   return map
 }
 
@@ -1516,7 +1523,7 @@ function arms(root, kit, sign) {
   return [a.mesh('sleeve', root), b.mesh('forearm', root), palm]
 }
 
-function willowPrint(part, sections, secondary) {
+function willowPrint(part, sections, secondary, hand) {
   if (typeof document === 'undefined') return cloth
   const canvas = document.createElement('canvas')
   canvas.width = 256
@@ -1586,7 +1593,7 @@ function willowPrint(part, sections, secondary) {
       return [x, y, z]
     })
     for (let i = start; i < part.uvs.length; i += 2) {
-      part.uvs[i] = 0.091 + 0.818 * part.uvs[i]
+      part.uvs[i] = 0.091 + 0.818 * (hand === -1 ? 1 - part.uvs[i] : part.uvs[i])
       part.uvs[i + 1] = 0.967 * part.uvs[i + 1]
     }
   }
@@ -1687,14 +1694,15 @@ function blade(root, kit) {
       )
     }
   }
-  return a.mesh('willow', root, kit.low ? cloth : willowPrint(a, sections, s))
+  return a.mesh('willow', root, kit.low ? cloth : willowPrint(a, sections, s, kit.hand))
 }
 
-export function model({ role, primary, secondary, name, team, number, skin, detail }) {
+export function model({ role, primary, secondary, name, team, number, skin, detail, hand = 1 }) {
   const root = new T.Group(),
     official = role === 'umpire'
   const kit = {
     role,
+    hand,
     official,
     name: name || 'RAZA',
     team: team || 'NIGHTFALL',

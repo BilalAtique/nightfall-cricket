@@ -9,6 +9,7 @@ const target = new Vector3()
 // depends only on delivery time so a paused replay can be scrubbed backwards.
 export function cameraFor(g, u, pos, signal, from, to, head) {
   const { batting, replay, r, angle, prefs } = g
+  const hand = g.d.hand ?? 1
   const high = prefs.camera === 'wide'
   const endOn = prefs.camera === 'tv'
   if (g.phase === 'intro') {
@@ -18,10 +19,11 @@ export function cameraFor(g, u, pos, signal, from, to, head) {
       to.set(0, 2.1, -5)
       return 39 - g.intro * 2.4
     }
-    const t = g.intro - 2.28
-    from.set(2.93 - 0.18 * t, 1.32, 6.67 - 0.28 * t)
-    to.set(0.43, 1.28, 9.07)
-    return 27
+    const t = clamp((g.intro - 2.28) / 3.2)
+    head.getWorldPosition(target)
+    from.set(hand * (2.71 + 0.44 * t), 1.16 - 0.19 * t, 7.77 - 1.42 * t)
+    to.set(target.x + hand * 0.44, 1.14 - 0.13 * t, target.z)
+    return 20 + 11 * smooth(t)
   }
   let fov = 41
   if (replay) {
@@ -31,7 +33,7 @@ export function cameraFor(g, u, pos, signal, from, to, head) {
       to.set(0, 1.12, 8.8)
       fov = 14.5
     } else if (angle === 'crease') {
-      from.set(1.7, 0.45, 11.19)
+      from.set(1.7 * hand, 0.45, 11.19)
       to.set(0.05, 0.77, 9.05)
       fov = 48
     } else if (angle === 'aerial') {
@@ -41,8 +43,8 @@ export function cameraFor(g, u, pos, signal, from, to, head) {
       to.set(pos.x * 0.83 * f, 0, focus)
       return 66
     } else {
-      from.set(4.8 - q * 0.77, 1.37, 6.3 + q * 2.5)
-      to.set(0, 0.79, 8.62)
+      from.set((4.8 - q * 0.77) * hand, 1.37, 6.3 + q * 2.5 - (g.d.advance || 0))
+      to.set(0, 0.79, 8.62 - (g.d.advance || 0))
       fov = 35
     }
   } else if (batting && prefs.camera === 'helmet' && u < 0.105) {
@@ -65,7 +67,7 @@ export function cameraFor(g, u, pos, signal, from, to, head) {
     )
     fov = 62 + follow * 10
   } else if (batting && !endOn) {
-    from.set(high ? 0.38 : 1.12, high ? 4.32 : 2.53, high ? 20.2 : 17.24)
+    from.set((high ? 0.38 : 1.12) * hand, high ? 4.32 : 2.53, high ? 20.2 : 17.24)
     to.set(0.03, high ? -0.15 : 0.45, 0.3)
     fov = high ? 38 : 39.8
   } else {
@@ -78,8 +80,8 @@ export function cameraFor(g, u, pos, signal, from, to, head) {
   if (signal) {
     const pan = smooth((u - r.duration - 0.25) / 2)
     if (signal === 'salute') {
-      from.set(3 + pan * 0.45, 1.42, 6.5 + pan * 0.45)
-      to.set(0.39, 1.28, 9.4)
+      from.set((3 + pan * 0.45) * hand, 1.42, 6.5 + pan * 0.45)
+      to.set(0.39 * hand, 1.28, 9.4)
     } else {
       from.set(-1.43 + pan * 0.78, 1.22, -7.72 - pan * 0.28)
       to.set(0.44, 1.08, -11.7)
@@ -89,14 +91,19 @@ export function cameraFor(g, u, pos, signal, from, to, head) {
   // Hold the side-on view for a close look at the bails on a replay.
   if (r.wicket === 'Bowled' && u > (replay ? 0.32 : 0.13)) {
     const pan = smooth((u - 0.15) / 2)
-    from.set(3.25 - pan * 0.62, 0.61, 10.87 - pan * 0.45)
-    to.set(-0.46, 0.68, 9.76)
+    from.set((3.25 - pan * 0.62) * hand, 0.61, 10.87 - pan * 0.45)
+    to.set(-0.46 * hand, 0.68, 9.76)
     return 39
+  }
+  if (r.stumping && (g.check || u >= 0.105)) {
+    from.set(7.6 * hand, 1.08, 8.84)
+    to.set(0, 0.92, 9.37)
+    return 19
   }
   if (!r.hit && !r.pad && !r.passedKeeper) {
     if (g.phase === 'result' || (!replay && batting && prefs.camera === 'helmet' && u >= 0.105)) {
-      from.set(4.6, 1.12, 11.94)
-      to.set(-0.84, 1.03, 9.57)
+      from.set(4.6 * hand, 1.12, 11.94)
+      to.set(-0.84 * hand, 1.03, 9.57)
       return 31
     }
     return fov

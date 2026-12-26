@@ -1032,6 +1032,9 @@ td:nth-child(2) {
   text-transform: capitalize;
   font-size: 0.92rem;
 }
+.drill.stance {
+  top: calc(20% + 3.2rem);
+}
 .running .drill {
   display: none;
 }
@@ -1134,6 +1137,13 @@ td:nth-child(2) {
   min-height: 2.75rem;
   text-transform: capitalize;
   font-size: 0.92rem;
+}
+.stroke.advance {
+  top: calc(20% + 3.2rem);
+}
+.stroke.advance[aria-pressed='true'] {
+  color: var(--lime);
+  box-shadow: inset 0 -2px var(--lime);
 }
 .running .stroke {
   display: none;
@@ -1532,4 +1542,42 @@ td:nth-child(2) {
 }
 .replayBar.reviewing #scrub {
   width: 22vw;
+}
+.end .finishing {
+  gap: min(1.35rem, 2vw);
+}
+.clipScore,
+.clipNav {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  font-size: 1.05rem;
+  background: #07192bea;
+  border-radius: 0.3rem;
+  overflow: hidden;
+}
+.clipScore {
+  left: 4%;
+  top: 6%;
+}
+.clipScore > * {
+  padding: 0.74rem 1rem;
+}
+.clipScore em {
+  font-style: normal;
+  font-weight: 900;
+  color: var(--ink);
+  background: var(--lime);
+}
+.clipNav {
+  bottom: 4%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.55rem 0.8rem;
+  gap: 1rem;
+  white-space: nowrap;
+}
+.clipNav button:last-child {
+  color: var(--aqua);
+  min-height: 3rem;
 }

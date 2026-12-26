@@ -1,3 +1,4 @@
+import { stance } from './lineup.js'
 // Five specialist bowlers per side. Slots correspond to the batting order.
 const roles = {
   10: ['Fast', 147, ['pace', 'swing', 'seam', 'slower']],
@@ -71,14 +72,16 @@ export const styleNames = {
   arm: 'Arm ball',
 }
 export function bowlingParams(m, slot, style, seed, controlled = false, direction = 1) {
+  const hand = stance(m)
   const p = profile(m.i.team === m.c.home ? m.c.away : m.c.home, slot)
   const change = { swing: -8, seam: -6, slower: -28, arm: 5, topspin: 3, wrong: -3 }[style] ?? 0
   const jitter = (Math.sin(seed * 13.93) + Math.cos(seed * 1.84)) * 2.3
   const spin = p.spin || ['spin', 'arm', 'wrong', 'topspin'].includes(style)
   return {
+    hand,
     style: spin ? 'spin' : style,
     variation: spin ? style : undefined,
-    direction: spin ? (slot === 6 || style === 'wrong' ? -1 : 1) : controlled ? direction : undefined,
+    direction: spin ? (slot === 6 || style === 'wrong' ? -1 : 1) : controlled ? direction * hand : undefined,
     speed: p.speed + change + jitter + (controlled ? 0 : { club: -6, pro: -2, elite: 1 }[m.c.difficulty]),
     age: m.i.balls,
     pitch: m.c.pitch,

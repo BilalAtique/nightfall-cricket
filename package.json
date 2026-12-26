@@ -8,7 +8,8 @@
     "apk": "npm run build && bash tools/android.sh",
     "check": "node --test tests/sim.test.js tests/match.test.js && node --test tests/players.test.js tests/ground.test.js && node --test tests/tactics.test.js",
     "lint": "eslint src tests tools eslint.config.js",
-    "playthrough": "npm run build && node tools/playthrough.mjs"
+    "playthrough": "npm run build && node tools/playthrough.mjs",
+    "scenarios": "npm run build && node tools/scenarios.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "6.0.0",

@@ -2,7 +2,8 @@ import { cameraFor } from './cameras.js'
 import { scatter, ballMaterial, fieldShadows } from './effects.js'
 import * as T from 'three'
 import { createGround } from './ground.js'
-import { createPlayer } from './players.js'
+import { stance, bats } from './lineup.js'
+import { createPlayer, walkInOffset } from './players.js'
 import { current } from './match.js'
 
 const V = T.Vector3,
@@ -187,8 +188,8 @@ export class World {
     this.scene.add(mesh)
     return mesh
   }
-  player(index, role, team, n, detail = 'low') {
-    const key = role + team.code + n
+  player(index, role, team, n, detail = 'low', hand = 1) {
+    const key = role + team.code + n + '/' + hand
     const old = this.actors[index]
     if (old?.key === key) return old
     if (old) {
@@ -205,6 +206,7 @@ export class World {
     const skin = ['#b46f4b', '#915335', '#d49064', '#965334', '#cb8254', '#75422f'][n % 6]
     const p = createPlayer({
       role,
+      hand,
       detail,
       primary: team.primary,
       secondary: team.secondary,
@@ -219,6 +221,7 @@ export class World {
     if (role !== 'bowler' && role !== 'umpire') {
       p.root.scale.setScalar(1 + 0.039 * Math.sin(n * 20.3 + team.code.charCodeAt(0)))
     }
+    p.root.scale.x *= hand
     p.head = p.root.getObjectByName('head')
     p.detailed = detail === 'high'
     p.key = key
@@ -227,17 +230,17 @@ export class World {
     this.scene.add(p.root)
     return p
   }
-  prepare(m) {
+  prepare(m, recordedBowler) {
     const { battingTeam: bat, fieldTeam: field, bowler } = current(m)
-    this.striker = this.player(0, 'batter', bat, m.i.striker, 'high')
-    this.partner = this.player(1, 'batter', bat, m.i.partner)
+    this.striker = this.player(0, 'batter', bat, m.i.striker, 'high', stance(m))
+    this.partner = this.player(1, 'batter', bat, m.i.partner, 'low', bats(m.i.team, m.i.partner))
     this.ump = this.player(2, 'umpire', field, 0, 'high')
     this.field = Array.from({ length: 11 }, (_, i) =>
       this.player(
         3 + i,
         i === 0 ? 'keeper' : i === 1 ? 'bowler' : 'fielder',
         field,
-        i === 1 ? bowler : i === bowler ? 1 : i,
+        i === 1 ? (recordedBowler ?? bowler) : i === (recordedBowler ?? bowler) ? 1 : i,
         i < 2 ? 'high' : 'low',
       ),
     )
@@ -251,6 +254,8 @@ export class World {
     const { d, r, shot, time, field, batting, replay } = g
     const a = this.striker,
       b = this.partner
+    const hand = g.d.hand ?? 1
+    const guard = -0.32 * hand
     const willRun = r?.runProgress && (r.runningRuns > 0 || r.wicket === 'Run out')
     if (willRun && after > r.runStart) {
       const count = r.runningRuns + Number(r.wicket === 'Run out')
@@ -272,12 +277,12 @@ export class World {
       ]) {
         const span = 8.84 - 1.3 * player.root.scale.z
         const z = side * direction * (span * (1 - 2 * f) - coast * 1.9)
-        const origin = side === 1 ? 9.3 : -9.48
+        const origin = side === 1 ? 9.3 - (d.advance || 0) : -9.48
         const lane = side === 1 ? -1.56 : 1.62
         const position = z + (origin - side * span) * (1 - start)
         place(
           player,
-          mix(side === 1 ? -0.32 : 1.85, lane, start),
+          mix(side === 1 ? guard : 1.85, lane, start),
           position,
           (side === 1 ? 0 : PI) + yaw + coast * 1.91,
           coast === 1 ? 'idle' : 'run',
@@ -295,18 +300,45 @@ export class World {
       const swingTime = windup
         ? Math.min(0.22, clamp(0.45 + after / 0.63)) * (1 - smooth(after / 0.16))
         : clamp(t)
-      place(a, -0.32, 9.3, 0, pose, pose === 'shot' ? swingTime : clock, {
-        ...shot,
-        contact: {
-          x: (d.contact.x + 0.32) / a.root.scale.x,
-          y: d.contact.y / a.root.scale.y,
-          z: -0.65 / a.root.scale.z,
-        },
-      })
+      if (g.phase === 'intro' && g.intro >= 2.28) {
+        const progress = clamp((g.intro - 2.28) / 3.2)
+        const offset = walkInOffset(progress)
+        place(a, guard + a.root.scale.x * offset.x, 9.3 + a.root.scale.z * offset.z, 0, 'walkIn', progress)
+      } else {
+        const options = {
+          ...shot,
+          aim: hand * (shot?.aim ?? 0),
+          contact: {
+            x: (d.contact.x - guard) / a.root.scale.x,
+            y: d.contact.y / a.root.scale.y,
+            z: -0.65 / a.root.scale.z,
+          },
+        }
+        // Lock the planted boot during the advance. The retreat starts only
+        // once the missed stroke has finished passing the ball.
+        const charge = clamp((after + 0.78) / 0.53)
+        const recover = r?.stumping?.recover
+        if (d.advance && charge > 0 && charge < 1) {
+          place(a, guard, 9.3 - d.advance * smooth(charge), 0, 'charge', charge, {
+            distance: d.advance / a.root.scale.z,
+          })
+        } else if (recover != null && after >= recover) {
+          const retreat = clamp((after - recover) / 0.53)
+          place(a, guard, 9.3 - d.advance * (1 - smooth(retreat)), 0, 'retreat', retreat, {
+            ...options,
+            distance: d.advance / a.root.scale.z,
+            fromShot: swing ? clamp(0.45 + (recover - offset) / 0.63) : undefined,
+          })
+        } else {
+          const z = 9.3 - (d.advance && charge === 1 ? d.advance : 0)
+          place(a, guard, z, 0, pose, pose === 'shot' ? swingTime : clock, options)
+        }
+      }
       place(b, 1.85, -9.48, PI + 0.16, 'idle', clock)
     }
     const signal = g.phase === 'result' ? this.signal(g) : null
-    if (signal === 'salute') place(a, -0.32, 9.3, -0.96, signal, clamp((after - r.duration - 0.22) * 0.71))
+    if (signal === 'salute')
+      place(a, guard, 9.3, -0.96 * hand, signal, clamp((after - r.duration - 0.22) * 0.71))
     place(
       this.ump,
       0,
@@ -325,8 +357,22 @@ export class World {
         batting &&
         g.prefs.camera !== 'tv' &&
         !replay &&
-        (after < 0.22 || !(r?.hit || r?.pad || r?.passedKeeper))
+        (r?.stumping ? after < 0.105 : after < 0.22 || !(r?.hit || r?.pad || r?.passedKeeper))
       )
+      if (keeper && r?.stumping && after > 0 && after <= r.duration + 0.19) {
+        const glove = r.at(Math.max(r.fieldTime, after))
+        const reach = smooth(after / r.fieldTime)
+        place(
+          player,
+          mix(x, glove.x, reach),
+          mix(z, glove.z + 0.63 * player.root.scale.z, reach),
+          0,
+          'catch',
+          0.6 * reach,
+          { height: glove.y / player.root.scale.y - 0.45 },
+        )
+        return
+      }
       if (bowler && time < 0.4) {
         const spin = d.style === 'spin'
         const pace = spin ? 2.55 : 5.2
@@ -476,8 +522,8 @@ export class World {
     } else if (sightline) {
       this.field[1].root.visible = this.field[1].shadow.visible = false
     }
-    if (g.phase === 'intro' && g.intro > 2.28)
-      this.field[0].root.visible = this.field[0].shadow.visible = false
+    if (g.phase === 'intro' && g.intro >= 2.28)
+      for (const i of [0, 2]) this.field[i].root.visible = this.field[i].shadow.visible = false
     const { ball, ballShadow, ring, trail } = this
     const at = (t) => (r && t >= d.contactTime ? r.at(t - d.contactTime) : d.at(t))
     if (time < 0) this.field[1].hand.getWorldPosition(ball.position)
@@ -496,7 +542,7 @@ export class World {
     this.scatter(d, time)
     ball.visible =
       !(g.phase === 'result' && (this.signal(g) || r?.throwTime)) &&
-      !(r?.fielderIndex >= 0 && !r.throwTime && u > r.fieldTime + 0.03)
+      !(r?.fielderIndex >= 0 && !r.throwTime && u > (r.stumping ? r.duration : r.fieldTime) + 0.03)
     const rev = d.style === 'spin' ? 2 * Math.PI * 23 : 2 * Math.PI * 12
     ball.rotation.set(time * rev * (u > 0 ? 0.56 : 1), 0.34 * d.direction, 0.45)
     const magnification = Math.tan((this.camera.fov * PI) / 360)
@@ -534,9 +580,9 @@ export class World {
       !this.broken &&
       r &&
       u + 1e-7 >= r.duration &&
-      (r.wicket === 'Bowled' || r.wicket === 'Run out' || runChance)
+      (r.wicket === 'Bowled' || r.wicket === 'Run out' || r.stumping || runChance)
     ) {
-      this.ground.breakWicket(r.throwEnd || 1, r.at(r.duration).x, !!r.throwTime)
+      this.ground.breakWicket(r.throwEnd || 1, r.at(r.duration).x, !!r.throwTime || !!r.stumping)
       this.broken = true
     }
     this.ground.update(clock, this.broken ? Math.max(0, u - r.duration) : undefined)

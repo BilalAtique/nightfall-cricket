@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { harbourEnd, harbourGap, inlet } from './groundHarbour.js'
 import { willowPark } from './groundPark.js'
 import { wickets } from './groundWickets.js'
 import {
@@ -15,14 +16,16 @@ import {
 } from './groundArt.js'
 import { Batch, Spectators, at, sectors, arc, tau } from './groundKit.js'
 
-function sky(group, day, heritage) {
-  const skyline = new Batch()
-  for (let k = 0; k < sectors; k++)
-    skyline.band(k * arc, (k + 1) * arc, 185, -2, 185, 39, 0xffffff, (k * 2) / sectors, 0, 2 / sectors, 1)
-  skyline.build(group, heritage ? 'Foot of the hills' : 'City skyline', {
-    map: distanceMap(day, heritage),
-    alphaTest: 0.48,
-  })
+function sky(group, day, heritage, harbour) {
+  if (!harbour) {
+    const skyline = new Batch()
+    for (let k = 0; k < sectors; k++)
+      skyline.band(k * arc, (k + 1) * arc, 185, -2, 185, 39, 0xffffff, (k * 2) / sectors, 0, 2 / sectors, 1)
+    skyline.build(group, heritage ? 'Foot of the hills' : 'City skyline', {
+      map: distanceMap(day, heritage),
+      alphaTest: 0.48,
+    })
+  }
   const geometry = new THREE.SphereGeometry(1, 96, 48)
   const uv = geometry.attributes.uv
   // Map the upper radian to the cloud panorama, with solid horizon below it.
@@ -50,7 +53,7 @@ function sky(group, day, heritage) {
   return material.map
 }
 
-function perimeter(solid, boards, heritage) {
+function perimeter(solid, boards, heritage, harbour) {
   for (let i = 0; i < 288; i++) {
     const a = (tau * i) / 288,
       b = (tau * (i + 1)) / 288
@@ -58,7 +61,7 @@ function perimeter(solid, boards, heritage) {
     solid.band(a, b, 67.89, 0.008, 68, 0.145, color)
     solid.band(a, b, 68, 0.145, 68.15, 0.008, 0x23365d)
     solid.band(a, b, 68.15, 0.008, 68.34, 0.008, 0x354b38)
-    if (heritage && (i + 6) % 24 < 12) continue
+    if ((heritage && (i + 6) % 24 < 12) || (harbour && inlet((a + b) / 2))) continue
     solid.band(a, b, 72, 0.01, 72.28, 1.07, 0x0d1b31)
     boards.band(a, b, 71.97, 0.09, 72.25, 0.99, 0xffffff, i / 12, 0, 1 / 12, 1)
     solid.band(a, b, 72.28, 1.07, 72.67, 1.07, 0x8791a3)
@@ -364,7 +367,7 @@ function floodlights(group, solid, day, heritage) {
   return glow
 }
 
-function crowdFlashes(group, glow, rand, heritage) {
+function crowdFlashes(group, glow, rand, heritage, harbour) {
   const count = 19,
     geometry = new THREE.BufferGeometry()
   const positions = new THREE.BufferAttribute(new Float32Array(count * 3), 3).setUsage(THREE.DynamicDrawUsage)
@@ -390,7 +393,7 @@ function crowdFlashes(group, glow, rand, heritage) {
   return (time) => {
     for (let i = 0; i < count; i++) {
       if (time - times[i] > 0.12 || times[i] - time > 2) {
-        const a = rand() * tau,
+        const a = harbour ? harbourGap + rand() * (tau - 2 * harbourGap) : rand() * tau,
           h = rand() * (heritage ? 1.05 : 5.6)
         const upper = !heritage && rand() < 0.5 && Math.abs(Math.sin(a)) > 0.26
         positions.setXYZ(
@@ -448,20 +451,23 @@ function pennants(group, solid, heritage) {
 export function createGround(scene, { day = false, venue = 'crescent', pitch = 'balanced' } = {}) {
   const group = new THREE.Group()
   const heritage = venue === 'pavilion'
-  group.name = heritage ? 'Willow Park' : 'Crescent Oval'
+  const harbour = venue === 'harbour'
+  group.name = harbour ? 'Harbour End' : heritage ? 'Willow Park' : 'Crescent Oval'
   const solid = new Batch(),
     boards = new Batch(),
     rng = randomSource(620)
-  const clouds = sky(group, day, heritage)
+  const clouds = sky(group, day, heritage, harbour)
   group.add(turf(day, pitch, heritage))
-  perimeter(solid, boards, heritage)
+  perimeter(solid, boards, heritage, harbour)
   const people = new Spectators()
-  if (heritage) willowPark(group, solid, people, rng, day)
+  let wave
+  if (harbour) wave = harbourEnd(group, solid, people, rng, day, tier, suites)
+  else if (heritage) willowPark(group, solid, people, rng, day)
   else stands(group, solid, boards, people, rng, day)
   const sway = people.animate(group, crowdMap())
-  const glow = floodlights(group, solid, day, heritage)
-  const wave = pennants(group, solid, heritage)
-  const flash = glow && crowdFlashes(group, glow, rng, heritage)
+  const glow = floodlights(group, solid, day, heritage || harbour)
+  wave ??= pennants(group, solid, heritage)
+  const flash = glow && crowdFlashes(group, glow, rng, heritage || harbour, harbour)
   solid.build(group, 'Terraces, pavilions and canopy')
   boards.build(group, 'LED ribbons', { map: sponsorMap() })
   const ends = wickets(group)

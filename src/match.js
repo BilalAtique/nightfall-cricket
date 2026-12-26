@@ -1,3 +1,4 @@
+import { stance } from './lineup.js'
 import { bowlerFor } from './bowling.js'
 export const teams = [
   [
@@ -125,6 +126,8 @@ export function record(m, r) {
   const running = r.runningRuns ?? bat
   i.freeHit = r.extra === 'No ball' || (!!i.freeHit && r.legal === false)
   i.log.push({
+    hand: stance(m),
+    advance: !!r.advance,
     pitch: r.pitch,
     speed: r.deliverySpeed,
     label: r.deliveryLabel,
@@ -168,6 +171,7 @@ export function record(m, r) {
       const name = field.players[bowler]
       if (r.wicket === 'Caught' && fielder >= 0)
         dismissed.detail = fielder === bowler ? 'c & b ' + name : 'c ' + field.players[fielder] + ' b ' + name
+      if (r.wicket === 'Stumped') dismissed.detail = 'st ' + field.players[0] + ' b ' + name
       if (r.wicket === 'LBW') dismissed.detail = 'lbw b ' + name
       if (r.wicket === 'Bowled') dismissed.detail = 'b ' + name
       if (r.wicket === 'Run out' && fielder >= 0)
@@ -221,6 +225,7 @@ export function career(m, old = {}) {
 }
 
 export function adjudicate(m, d, r) {
+  r.advance = d.advance
   r.pitch = d.bounce
   r.deliverySpeed = Math.round(d.speed)
   r.deliveryLabel = d.label

@@ -1,3 +1,5 @@
+import { capture, highlights, loadClip, clipBar } from './highlights.js'
+import { stance, venues } from './lineup.js'
 import { cpuStyle, profile, bowlingParams, selectBowler, hasChoice } from './bowling.js'
 import { resultCall } from './commentary.js'
 import { tracking } from './tracking.js'
@@ -7,7 +9,7 @@ import * as ui from './screens.js'
 import { btn, logo, ib } from './art.js'
 import { World } from './world.js'
 import { defaults, teams, start, current, record, career, changeEnds, adjudicate } from './match.js'
-import { makeDelivery, resolveShot, chooseShot } from './sim.js'
+import { makeDelivery, stepOut, attackSpin, resolveShot, chooseShot } from './sim.js'
 import { controls, action, feedback, formation, tactics, dragFielder } from './controls.js'
 import { sound } from './sound.js'
 
@@ -62,8 +64,9 @@ let scene,
   screen,
   overlay,
   coin,
+  reel,
   scoreTab,
-  showPitch,
+  chart = 0,
   paused = false,
   tick = 0,
   clock = 0,
@@ -75,12 +78,13 @@ function show(name) {
   screen = name
   paused = false
   overlay = null
-  document.body.classList.toggle('live', name === 'play')
+  const live = name === 'play' || name === 'clips'
+  document.body.classList.toggle('live', live)
   modal.hidden = true
-  play.hidden = name !== 'play'
-  menu.hidden = name === 'play'
-  stage.hidden = !['play', 'summary'].includes(name)
-  sound.ambience(name === 'play')
+  play.hidden = !live
+  menu.hidden = live
+  stage.hidden = !live && name !== 'summary'
+  sound.ambience(live)
   if (name === 'toss') menu.innerHTML = ui.toss(config, coin)
   if (name === 'home') menu.innerHTML = ui.home(saved, sound.enabled)
   if (name === 'setup') menu.innerHTML = ui.setup(config)
@@ -108,7 +112,7 @@ function dialog(name, tab) {
   }
   if (name === 'card') {
     scoreTab = tab
-    modal.innerHTML = ui.scorecard(m, tab === 0 && m.first ? m.first : m.i, showPitch)
+    modal.innerHTML = ui.scorecard(m, tab === 0 && m.first ? m.first : m.i, chart)
     return
   }
   const views = {
@@ -196,7 +200,15 @@ function nextBall(intro = false) {
     show('summary')
     return
   }
-  const { batting, bowler } = current(m)
+  const { batting, bowler, practice } = current(m)
+  const hand = stance(m)
+  const entry =
+    !intro &&
+    g?.phase === 'result' &&
+    m.i.log.at(-1)?.dismissed != null &&
+    !practice &&
+    prefs.intro === 'on' &&
+    m.i.striker === m.i.wickets + 1
   const seed = (m.seed + 91417 * m.i.log.length + (m.first ? 73913 : 0)) | 0
   const {
     direction = 1,
@@ -209,6 +221,7 @@ function nextBall(intro = false) {
   const { styles } = profile(m.c.home, bowler)
   const style = styles.includes(oldStyle) ? oldStyle : styles[0]
   g = {
+    hand,
     direction,
     bowler,
     batting,
@@ -220,29 +233,32 @@ function nextBall(intro = false) {
     aim,
     prefs,
     stroke: m.stroke || 'auto',
-    phase: intro ? 'intro' : 'setup',
-    intro: 0,
+    phase: intro || entry ? 'intro' : 'setup',
+    intro: entry ? 2.28 : 0,
     time: -1.42,
     field:
-      !batting && plan === 'custom' ? (g || m.tactics).field : formation(batting ? 'auto' : plan, m.i.log),
+      !batting && plan === 'custom'
+        ? (g || m.tactics).field
+        : formation(batting ? 'auto' : plan, m.i.log, hand),
     shot: null,
     r: null,
     replay: false,
     release: false,
   }
   if (batting) {
-    const opt = { seed, difficulty: m.c.difficulty, pitch: m.c.pitch, age: m.i.balls, history: m.i.log }
+    const opt = { seed, hand, difficulty: m.c.difficulty, pitch: m.c.pitch, age: m.i.balls, history: m.i.log }
     if (m.c.mode !== 'nets') Object.assign(opt, bowlingParams(m, bowler, cpuStyle(m, seed), seed))
     if (m.c.difficulty === 'club' && !m.i.log.length && !m.drill)
-      Object.assign(opt, { style: 'pace', speed: 126, line: 0.09, length: 5.6 })
+      Object.assign(opt, { style: 'pace', speed: 126, line: 0.09 * hand, length: 5.6 })
     if (m.c.mode === 'nets' && m.drill) opt.style = m.drill
+    g.input = opt
     g.d = makeDelivery(opt)
     g.field[0] = { x: 0, z: g.d.keeperZ }
     g.d.noBall = !!m.i.log.length && Math.abs(seed % 83) === 8
   } else delivery()
   scene.prepare(m)
   scene.render(g, 0, clock)
-  if (intro) play.innerHTML = ui.opener(m)
+  if (intro || entry) play.innerHTML = ui.opener(m, entry)
   else drawControls()
   tick = lastFrame = performance.now()
 }
@@ -255,21 +271,23 @@ function drawControls() {
   if (m.c.mode === 'nets') {
     $('controls').insertAdjacentHTML(
       'beforeend',
-      btn('drill', (m.drill || 'Mixed') + ' balls', 'swap', 'drill'),
+      btn('drill', (m.drill || 'Mixed') + ' balls', 'swap', 'drill') +
+        btn('hand', g.hand === -1 ? 'Left hand' : 'Right hand', 'swap', 'drill stance'),
     )
   }
 }
 function delivery(error = 0) {
   const bias = Math.sin(g.seed * 42.37)
   const params = bowlingParams(m, g.bowler, g.style, g.seed, true, g.direction)
-  g.d = makeDelivery({
+  g.input = {
     seed: g.seed,
     difficulty: m.c.difficulty,
     ...params,
     line: g.line + bias * error * 0.81,
     length: g.length + Math.cos(g.seed) * error * 2.2,
     speed: params.speed - error * 12,
-  })
+  }
+  g.d = attackSpin(m, makeDelivery(g.input))
   g.field[0] = { x: 0, z: g.d.keeperZ }
 }
 function release() {
@@ -278,9 +296,13 @@ function release() {
   g.release = true
   delivery(error)
   g.d.noBall = g.time > -0.065 && g.time < 0
-  const { need, left } = current(m)
+  const { need, left, limit, striker } = current(m)
   g.d.freeHit = !!m.i.freeHit
   g.shot = chooseShot({
+    slot: m.i.striker,
+    faced: striker.balls,
+    left,
+    limit,
     history: m.i.log,
     wickets: m.i.wickets,
     delivery: g.d,
@@ -369,7 +391,10 @@ function contact() {
   if (!g.shot) g.shot = { timing: null, aim: 0, type: 'drive', loft: false }
   g.r = g.pending || simulate()
   g.running = !!(g.batting && g.r.callRuns && g.r.maxRuns && g.prefs.runs === 'manual')
-  if (g.running) g.r = adjudicate(m, g.d, g.r.callRuns(0))
+  if (g.running) {
+    g.calls = [[0, 0]]
+    g.r = adjudicate(m, g.d, g.r.callRuns(0))
+  }
   const r = g.r
   if (r.hit) {
     sound.knock(r.quality)
@@ -408,7 +433,10 @@ function runCall(change) {
   if (g.phase !== 'flight' || g.replay || !g.running || paused) return
   const button = play.querySelector(change > 0 ? '[data-do="run"]' : '[data-do="stay"]')
   if (button.disabled) return
-  g.r = adjudicate(m, g.d, g.r.callRuns(g.r.attempts + change, Math.max(0, g.time - g.d.contactTime)))
+  const count = g.r.attempts + change,
+    time = Math.max(0, g.time - g.d.contactTime)
+  g.calls.push([count, time])
+  g.r = adjudicate(m, g.d, g.r.callRuns(count, time))
   impact()
   runningUI()
 }
@@ -423,11 +451,13 @@ function finish() {
     scene.reset()
   } else {
     const before = current(m).striker.runs
+    const film = m.c.mode !== 'nets' ? capture(g, m.i) : null
     record(m, r)
+    if (film && (r.wicket || r.boundary || film.close || m.state !== 'live')) m.i.log.at(-1).film = film
     g.milestone = Math.floor(before / 50) < Math.floor((before + r.batRuns) / 50) ? before + r.batRuns : 0
     if (!g.batting) {
-      const { style, line, length, variation, direction } = g.d
-      m.previous = { style, line, length, variation, direction }
+      const { style, line, length, variation, direction, hand } = g.d
+      m.previous = { style, line, length, variation, direction, hand }
     }
     if (m.state === 'final') {
       completeRound(m)
@@ -461,7 +491,7 @@ function replay(check = false) {
   g.frozen = false
   $('feedback').hidden = true
   $('action').hidden = false
-  const min = check ? Math.max(g.d.contactTime + g.r.throwTime, g.time - 0.46) : 0
+  const min = check ? Math.max(g.d.contactTime + (g.r.throwTime ?? 0), g.time - 0.46) : 0
   $('action').innerHTML =
     `${check ? '<div id="decision"><label>Crease camera</label><strong></strong><small></small></div>' : ''}<div class="replayBar ${check ? 'reviewing' : ''}">
     ${ib('freeze', 'pause', 'Pause replay')}${check ? btn('step:-1', '', 'back', 'frameStep') + btn('step:1', '', 'next', 'frameStep') : btn('angle', 'Side', 'swap')}${btn('rate', check ? '0.25×' : 'Auto', null, 'playRate')}
@@ -488,8 +518,7 @@ function seek(time) {
 function decision() {
   if (!g.check) return
   const diff = Math.round((g.time - g.d.contactTime - g.r.duration) * 1000)
-  $('decision').querySelector('strong').textContent =
-    diff < 0 ? 'Checking' : g.r.wicket === 'Run out' ? 'Out' : 'Not out'
+  $('decision').querySelector('strong').textContent = diff < 0 ? 'Checking' : g.r.wicket ? 'Out' : 'Not out'
   $('decision').querySelector('small').textContent =
     diff === 0 ? 'Stumps struck' : Math.abs(diff) + ' ms ' + (diff < 0 ? 'before' : 'after')
 }
@@ -514,7 +543,8 @@ function advance(dt) {
     const old = g.intro
     g.intro += dt
     if (old < 2.28 && g.intro >= 2.28) play.innerHTML = ui.opener(m, true)
-    if (g.intro >= 4.25) openPlay()
+    if (old < 5.13 && g.intro >= 5.13) sound.effect('bounce', 0.27, 0.7)
+    if (g.intro >= 5.48) openPlay()
     return
   }
   if (phase === 'setup' || phase === 'result') return
@@ -587,15 +617,54 @@ function advance(dt) {
     if (
       u < r.duration &&
       g.time - d.contactTime >= r.duration &&
-      (['Bowled', 'Run out'].includes(r.wicket) || (r.runMargin != null && r.runMargin < 0.45))
+      (r.stumping || ['Bowled', 'Run out'].includes(r.wicket) || (r.runMargin != null && r.runMargin < 0.45))
     ) {
       sound.effect('wicket', 1.23)
     }
     if (u > r.duration + (r.hit ? 0.24 : 0.52)) finish()
   }
 }
+function clipAt(n) {
+  if (n >= reel.clips.length) return endClips()
+  reel.n = Math.max(0, n)
+  const playhead = loadClip(m, reel.clips[reel.n])
+  reel.state = playhead
+  scene.prepare(playhead.lineup, playhead.bowler)
+  scene.render(playhead, 0, 0)
+  play.innerHTML = clipBar(m, reel.clips, reel.n, paused)
+  lastFrame = performance.now()
+}
+function holdClips(value) {
+  paused = value
+  lastFrame = performance.now()
+  play.innerHTML = clipBar(m, reel.clips, reel.n, value)
+}
+function endClips() {
+  reel = null
+  show('summary')
+}
+function playClips(now) {
+  const s = reel.state,
+    { d, r } = s
+  const before = s.time - d.contactTime
+  const slow =
+    (before > -0.22 && before < 0.27) ||
+    ((r.stumping || r.wicket === 'Run out') && Math.abs(before - r.duration) < 0.21)
+  s.time += clamp((now - lastFrame) / 1000, 0, 0.068) * (slow ? 0.35 : 1.27)
+  lastFrame = now
+  const u = s.time - d.contactTime
+  if (before < 0 && u >= 0 && r.hit) sound.knock(0.75)
+  if (before < r.fieldTime && u >= r.fieldTime && r.fielderIndex >= 0) sound.effect('glove', 0.38)
+  if (before < r.duration && u >= r.duration) {
+    if (['Bowled', 'Run out', 'Stumped'].includes(r.wicket)) sound.effect('wicket')
+    if (r.wicket || r.boundary) sound.cheer(0.26)
+  }
+  if (u > r.duration + 0.75) return clipAt(reel.n + 1)
+  scene.render(s, 0, s.time)
+}
 function frame(now) {
   requestAnimationFrame(frame)
+  if (screen === 'clips' && !paused) return playClips(now)
   if (screen !== 'play' || paused || updating) return
   const real = (now - tick) / 1000
   tick = now
@@ -613,7 +682,7 @@ function frame(now) {
 function aimAt(angle) {
   g.aim = clamp(angle, -2.63, 2.63)
   $('arrow').setAttribute('transform', 'rotate(' + (g.aim * 180) / Math.PI + ' 100 112)')
-  $('zone').textContent = aimNames[(Math.round((g.aim * 9) / (2 * Math.PI)) + 9) % 9]
+  $('zone').textContent = aimNames[(Math.round((g.aim * g.hand * 9) / (2 * Math.PI)) + 9) % 9]
 }
 function point(e) {
   if (swipe && swipe.id === e.pointerId) return moveSwipe(e)
@@ -646,6 +715,7 @@ function setOption(k, v) {
   }
 }
 function pause() {
+  if (screen === 'clips') return holdClips(true)
   cancelSwipe()
   if (screen === 'play' && !paused) dialog('pause')
 }
@@ -657,8 +727,20 @@ function newMatch(c) {
 function dispatch(cmd) {
   const [op, key, val] = cmd.split(':')
   if (updating) return
+  if (op === 'clips' && screen === 'summary') {
+    reel = { clips: highlights(m) }
+    show('clips')
+    return clipAt(0)
+  }
+  if (screen === 'clips') {
+    if (op === 'clip') return clipAt(reel.n + Number(key))
+    if (op === 'hold') return holdClips(!paused)
+    if (op === 'endClips') return endClips()
+    return
+  }
   if (op === 'venue') {
-    config.venue = config.venue === 'pavilion' ? 'crescent' : 'pavilion'
+    const grounds = Object.keys(venues)
+    config.venue = grounds[(grounds.indexOf(config.venue) + 1) % grounds.length]
     return show('setup')
   }
   if (op === 'lighting') {
@@ -676,7 +758,7 @@ function dispatch(cmd) {
   }
   if (['records', 'help', 'settings', 'card'].includes(op)) return dialog(op)
   if (op === 'chart') {
-    showPitch = !showPitch
+    chart = (chart + 1) % 3
     return dialog('card', scoreTab)
   }
   if (op === 'tab') return dialog('card', Number(key))
@@ -751,11 +833,23 @@ function dispatch(cmd) {
     return launch(m)
   }
   if (op === 'rematch') return launch(start(m.c))
+  if (op === 'advance' && g.phase === 'setup' && g.batting && g.d.style === 'spin') {
+    if (g.d.advance) g.d = g.stock
+    else {
+      g.stock = g.d
+      g.d = stepOut(g.d)
+    }
+    return drawControls()
+  }
   if (op === 'stroke') {
     const types = ['auto', 'drive', 'pull', 'cut', 'sweep']
     m.stroke = types[(types.indexOf(m.stroke || 'auto') + 1) % types.length]
     g.stroke = m.stroke
     return drawControls()
+  }
+  if (op === 'hand' && m.c.mode === 'nets' && g.phase === 'setup') {
+    m.practiceHand = -g.hand
+    return nextBall()
   }
   if (op === 'drill') {
     const list = [null, 'pace', 'swing', 'spin', 'seam', 'slower']
@@ -770,7 +864,8 @@ function dispatch(cmd) {
   if (op === 'field') return dialog('field')
   if (op === 'plan') {
     g.plan = key
-    g.field = formation(key, m.i.log)
+    g.field = formation(key, m.i.log, g.hand)
+    g.field[0].z = g.d.keeperZ
     return dialog('field')
   }
   if (op === 'openPlay') return openPlay()
@@ -795,6 +890,7 @@ function dispatch(cmd) {
 window.backGame = () => {
   if (updating) return true
   if (overlay) close()
+  else if (screen === 'clips') endClips()
   else if (screen === 'play') pause()
   else if (screen !== 'home') show('home')
   else return false
@@ -809,6 +905,7 @@ document.addEventListener('visibilitychange', () => {
 })
 window.addEventListener('resize', () => {
   scene?.resize()
+  if (screen === 'clips') scene.render(reel.state, 0, clock)
   if (scene && screen === 'play') scene.render(g, 0, clock)
   if (innerHeight > innerWidth) pause()
 })

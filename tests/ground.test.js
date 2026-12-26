@@ -91,7 +91,7 @@ test('a replay never shows a bail or stump tunnelling through the crease', (t) =
   }
 })
 
-test('both venues fit the mobile budget and all three pitch surfaces differ', (t) => {
+test('all three venues fit the mobile budget and all three pitch surfaces differ', (t) => {
   canvasStub(t)
   const scene = new Scene(),
     other = new Group()
@@ -101,10 +101,24 @@ test('both venues fit the mobile budget and all three pitch surfaces differ', (t
     ['crescent', 'balanced', false],
     ['pavilion', 'dry', true],
     ['pavilion', 'green', false],
+    ['harbour', 'balanced', false],
+    ['harbour', 'green', true],
   ]) {
     const ground = createGround(scene, { venue, pitch, day })
     const park = venue === 'pavilion'
-    assert.ok(scene.getObjectByName(park ? 'Willow Park' : 'Crescent Oval'))
+    const harbour = venue === 'harbour'
+    assert.ok(scene.getObjectByName(harbour ? 'Harbour End' : park ? 'Willow Park' : 'Crescent Oval'))
+    assert.equal(!!scene.getObjectByName('Sundown and beacon'), harbour && !day)
+    const basin = scene.getObjectByName('Tidal basin')
+    assert.equal(!!basin, harbour)
+    if (harbour) {
+      const shader = { uniforms: {}, fragmentShader: '#include <map_fragment>' }
+      basin.material.onBeforeCompile(shader)
+      ground.update(20)
+      assert.equal(shader.uniforms.tide.value, 20)
+      ground.update(2.5)
+      assert.equal(shader.uniforms.tide.value, 2.5)
+    }
     assert.equal(!!scene.getObjectByName('Pavilion clock'), park)
     assert.equal(!!scene.getObjectByName('Light spill'), !day)
     const owned = new Set(),
@@ -141,7 +155,11 @@ test('both venues fit the mobile budget and all three pitch surfaces differ', (t
     assert.ok(scene.getObjectByName('Striker’s wicket').children[1].position.z > 0.3)
     const flashes = scene.getObjectByName('Cameras')?.geometry.attributes.position
     if (flashes)
-      for (let i = 0; i < flashes.count; i++) assert.ok(Math.hypot(flashes.getX(i), flashes.getZ(i)) > 68)
+      for (let i = 0; i < flashes.count; i++) {
+        const radius = Math.hypot(flashes.getX(i), flashes.getZ(i))
+        assert.ok(radius > 68)
+        if (harbour) assert.ok(-flashes.getZ(i) / radius <= Math.cos(Math.PI / 8))
+      }
     ground.dispose()
     ground.dispose()
     assert.equal(disposed.size, owned.size)

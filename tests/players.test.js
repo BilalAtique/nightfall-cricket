@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Line3, Vector3 } from 'three'
-import { createPlayer } from '../src/players.js'
-import { makeDelivery } from '../src/sim.js'
+import { createPlayer, walkInOffset } from '../src/players.js'
+import { makeDelivery, stepOut } from '../src/sim.js'
 
 test('the ball leaves the bowling hand at the start of the simulated flight', () => {
   const bowler = createPlayer({ role: 'bowler' })
@@ -29,30 +29,33 @@ test('the delivery stride joins onto the run at both ends without a pose jump', 
   }
 })
 
-test('right-handed bat reaches the ball at contact across a range of lines and lengths', () => {
-  const player = createPlayer({ role: 'batter' })
-  player.root.position.set(-0.32, 0, 9.3)
-  const blade = new Line3(),
-    nearest = new Vector3()
-  let count = 0
-  for (let seed = 0; seed < 3000; seed++) {
-    const { contact, suggestedType, wide } = makeDelivery({ seed })
-    if (wide) continue
-    const ball = new Vector3().copy(contact)
-    player.pose('shot', 0.45, {
-      contact: ball.clone().sub(player.root.position),
-      type: suggestedType,
-      loft: seed % 2 === 0,
-      aim: ((seed % 6) - 3) * 0.52,
-    })
-    player.batBase.getWorldPosition(blade.start)
-    player.batTip.getWorldPosition(blade.end)
-    blade.closestPointToPoint(ball, true, nearest)
-    assert.ok(ball.distanceTo(nearest) <= 0.036, 'bat missed seed ' + seed)
-    count++
-  }
-  assert.ok(count > 2500)
-})
+for (const hand of [1, -1]) {
+  test(`bat reaches deliveries across lines and lengths with hand ${hand}`, () => {
+    const player = createPlayer({ role: 'batter', hand })
+    player.root.scale.x = hand
+    player.root.position.set(-0.32 * hand, 0, 9.3)
+    const blade = new Line3(),
+      nearest = new Vector3()
+    let count = 0
+    for (let seed = 0; seed < 3000; seed++) {
+      const { contact, suggestedType, wide } = makeDelivery({ seed, hand })
+      if (wide) continue
+      const ball = new Vector3().copy(contact)
+      player.pose('shot', 0.45, {
+        contact: ball.clone().sub(player.root.position).divide(player.root.scale),
+        type: suggestedType,
+        loft: seed % 2 === 0,
+        aim: hand * ((seed % 6) - 3) * 0.52,
+      })
+      player.batBase.getWorldPosition(blade.start)
+      player.batTip.getWorldPosition(blade.end)
+      blade.closestPointToPoint(ball, true, nearest)
+      assert.ok(ball.distanceTo(nearest) <= 0.036, 'bat missed seed ' + seed)
+      count++
+    }
+    assert.ok(count > 2500)
+  })
+}
 
 test('all animated sections have finite transforms at both detail levels', () => {
   for (const [role, detail] of [
@@ -73,6 +76,9 @@ test('all animated sections have finite transforms at both detail levels', () =>
     for (const action of [
       'stance',
       'shot',
+      'walkIn',
+      'charge',
+      'retreat',
       'run',
       'bowl',
       'idle',
@@ -226,5 +232,139 @@ test('bat edges clear both shin pads on troublesome leg-side and low deliveries'
         }
       }
     }
+  }
+})
+
+test('a mirrored left-hander keeps the shirt panels and both bat decals readable', () => {
+  // Canvas painting is exercised in the renderer. Here we inspect the UVs
+  // that select a horizontal position on each of those printed surfaces.
+  const context = new Proxy(
+    { createLinearGradient: () => ({ addColorStop() {} }) },
+    {
+      get: (obj, key) => obj[key] ?? (() => {}),
+    },
+  )
+  const previous = globalThis.document
+  try {
+    globalThis.document = { createElement: () => ({ getContext: () => context }) }
+    const right = createPlayer({ role: 'batter' })
+    const left = createPlayer({ role: 'batter', hand: -1 })
+    assert.equal(left.root.scale.x, 1)
+    left.root.scale.x = -1
+    for (const player of [left, right]) {
+      const { map } = player.root.getObjectByName('match jersey').material
+      for (const center of [0.25, 0.75]) {
+        const u = center + player.root.scale.x * 0.08
+        assert.ok(Math.abs(((u * map.repeat.x + map.offset.x + 1) % 1) - (center + 0.08)) < 1e-7)
+      }
+    }
+    const uv = right.batTip.parent.geometry.attributes.uv
+    const mirrored = left.batTip.parent.geometry.attributes.uv
+    let samples = 0
+    for (let i = 0; i < uv.count; i++) {
+      if (uv.getX(i) < 0.01) continue
+      assert.ok(Math.abs(uv.getX(i) + mirrored.getX(i) - 1) < 1e-6)
+      assert.equal(uv.getY(i), mirrored.getY(i))
+      samples++
+    }
+    assert.ok(samples > 300)
+  } finally {
+    if (previous === undefined) delete globalThis.document
+    else globalThis.document = previous
+  }
+})
+
+function comparePoses(player, first, second) {
+  player.pose(...first)
+  player.root.updateMatrixWorld()
+  const before = player.root.children.map((node) => node.matrix.clone())
+  player.pose(...second)
+  player.root.updateMatrixWorld()
+  player.root.children.forEach(({ name, matrix }, i) => {
+    matrix.elements.forEach((x, j) => assert.ok(Math.abs(x - before[i].elements[j]) < 1e-7, name))
+  })
+}
+
+test('the walk-in locks each planted shoe, clears the wickets, taps guard and settles into stance', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand, detail: hand < 0 ? 'low' : 'high' })
+    player.root.scale.set(hand * 1.03, 1.03, 1.03)
+    const shoes = player.root.children.filter((m) => m.name === 'shoe')
+    const planted = [null, null]
+    const toe = new Vector3()
+    let steps = 0
+    for (let frame = 0; frame <= 200; frame++) {
+      const t = frame / 200
+      const offset = walkInOffset(t)
+      player.root.position.set(hand * (-0.32 + offset.x * 1.03), 0, 9.3 + offset.z * 1.03)
+      player.pose('walkIn', t)
+      player.batTip.getWorldPosition(toe)
+      assert.ok(toe.y > 0)
+      assert.ok(Math.hypot(toe.x, toe.z - 10.06) > 0.25)
+      if (t < 0.8) assert.ok(toe.y > 0.085)
+      if (t === 0.89) assert.ok(toe.y < 0.018)
+      shoes.forEach((shoe, i) => {
+        const position = shoe.getWorldPosition(new Vector3())
+        if (shoe.position.y > 0.0950001) planted[i] = null
+        else if (planted[i]) assert.ok(planted[i].distanceTo(position) < 1e-8)
+        else {
+          planted[i] = position
+          steps++
+        }
+      })
+    }
+    assert.equal(steps, 7) // Two initial contacts and five footfalls.
+    assert.ok(player.root.position.distanceTo(new Vector3(-hand * 0.32, 0, 9.3)) < 1e-8)
+    comparePoses(player, ['walkIn', 1], ['stance', 0])
+  }
+})
+
+test('the spin charge joins guard and grounds the rear boot on the simulated stumping frame', () => {
+  for (const scale of [0.961, 1.039]) {
+    const player = createPlayer({ role: 'batter' })
+    player.root.scale.setScalar(scale)
+    const rear = player.root.children.filter((m) => m.name === 'shoe')[1]
+    const options = { distance: 1.18 / scale }
+    for (const action of ['charge', 'retreat']) {
+      for (const t of [0, 1]) comparePoses(player, [action, t, options], ['stance', 0])
+    }
+    let planted
+    for (let frame = 0; frame <= 100; frame++) {
+      const t = frame / 100
+      player.root.position.z = 8.12 + 1.18 * t * t * (3 - 2 * t)
+      player.pose('retreat', t, options)
+      const pos = rear.getWorldPosition(new Vector3())
+      if (t < 0.82) assert.ok(pos.z < 8.84 || rear.position.y > 0.095001)
+      else {
+        assert.ok(pos.z > 8.84 && Math.abs(rear.position.y - 0.095) < 1e-7)
+        planted ??= pos
+        assert.ok(planted.distanceTo(pos) < 1e-7)
+      }
+    }
+  }
+})
+
+test('a retreat joins a missed shot mid-follow-through without snapping the elbows or bat', () => {
+  const player = createPlayer({ role: 'batter' })
+  for (const seed of [16, 54, 196, 309, 318, 358, 363]) {
+    const d = stepOut(makeDelivery({ seed, style: 'spin' }))
+    const options = {
+      type: seed % 4 === 0 ? 'defend' : d.suggestedType,
+      loft: seed % 2 === 1,
+      contact: { x: d.contact.x + 0.32, y: d.contact.y, z: -0.65 },
+      aim: ((seed % 11) - 5) * 0.52,
+      fromShot: 0.7 + (seed % 6) * 0.06,
+    }
+    comparePoses(player, ['shot', options.fromShot, options], ['retreat', 0, options])
+    const joints = player.root.children.filter((m) => ['forearm', 'willow', 'hand'].includes(m.name))
+    const previous = joints.map((m) => m.position.clone())
+    for (let i = 1; i <= 100; i++) {
+      player.pose('retreat', i / 100, options)
+      joints.forEach(({ name, position }, j) => {
+        assert.ok(previous[j].distanceTo(position) < 0.115, name + ' on seed ' + seed)
+        previous[j].copy(position)
+      })
+    }
+    comparePoses(player, ['retreat', 1, options], ['stance', 0])
   }
 })
