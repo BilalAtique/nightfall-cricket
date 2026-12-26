@@ -130,6 +130,7 @@ test('umpire signals distinguish boundaries, extras, and a raised finger', () =>
 
 test('milestone salute lifts the bat above the helmet and holds it', () => {
   const player = createPlayer({ role: 'batter' })
+  comparePoses(player, ['idle', 0], ['salute', 0])
   for (const t of [0.4, 0.6, 1]) {
     player.pose('salute', t)
     assert.ok(player.batTip.getWorldPosition(new Vector3()).y > 2.25)

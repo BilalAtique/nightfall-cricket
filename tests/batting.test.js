@@ -777,3 +777,59 @@ test('the bottom glove stays on the handle as a dismissed batter lets go with th
     }
   }
 })
+
+test('releasing the top hand, taking a run and slowing down keep both cuffs attached', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', detail: hand === 1 ? 'high' : 'low', hand })
+    player.root.scale.x = hand
+    const bat = player.batTip.parent
+    const gloves = player.root.children.filter((m) => m.name === 'hand')
+    const forearms = player.root.children.filter((m) => m.name === 'forearm')
+    const heels = [new Vector3(-0.055, 0.021, -0.036), new Vector3(-0.041, 0.011, 0.049)]
+    const d = makeDelivery({ seed: 19, hand, speed: 140, style: 'pace', line: 0, length: 2.22 })
+    const shot = { type: 'pull', timing: 0, aim: -1.22 * hand }
+    const g = { d, shot, r: resolveShot({ delivery: d, ...shot }) }
+    const finish = battingPose(g, 0.31, player.root.scale, 0)
+    for (const motion of ['striker', 'partner', 'stop']) {
+      let previous
+      for (let i = 0; i <= 100; i++) {
+        const t = i / 100
+        const blend = t * t * (3 - 2 * t)
+        if (motion === 'stop') {
+          const from = { action: 'run', t: 6.28, opts: { groundBat: 1 - blend } }
+          player.pose('idle', t, { from, blend })
+        } else {
+          const from = motion === 'striker' ? finish : { action: 'idle', t }
+          player.pose('run', motion === 'striker' ? t * 0.31 : 0.38 + t * 0.55, { from, blend })
+        }
+        const grip = bat.worldToLocal(gloves[1].getWorldPosition(new Vector3()))
+        assert.ok(Math.hypot(grip.x, grip.z) < 1e-6, motion + ' lost the handle')
+        for (const [j, glove] of gloves.entries()) {
+          const wrist = forearms[j].localToWorld(new Vector3(0, 0.348, 0))
+          assert.ok(wrist.distanceTo(glove.localToWorld(heels[j].clone())) < 1e-6, motion + ' lost a cuff')
+          if (previous) assert.ok(previous[j].angleTo(glove.quaternion) < 0.16, motion + ' glove flipped')
+        }
+        previous = gloves.map((m) => m.quaternion.clone())
+      }
+    }
+  }
+})
+
+test('a high drive turns down into the running carry on one continuous arc', () => {
+  const d = makeDelivery({ seed: 424, hand: -1 })
+  const shot = chooseShot({ delivery: d })
+  const r = resolveShot({ delivery: d, ...shot })
+  assert.ok(r.hit && r.attempts > 0)
+  const player = createPlayer({ role: 'batter', hand: -1 })
+  player.root.scale.set(-1.039, 1.039, 1.039)
+  const from = battingPose({ d, shot, r }, r.runStart, player.root.scale, 0)
+  const bat = player.batTip.parent
+  let previous
+  for (let ms = 0; ms <= 210; ms += 2) {
+    const t = ms / 210
+    const phase = 6.28 * r.runProgress(r.runStart + ms / 1000)
+    player.pose('run', phase, { from, blend: t * t * (3 - 2 * t) })
+    if (previous) assert.ok(previous.angleTo(bat.quaternion) < 0.06, 'blade flipped at ' + ms)
+    previous = bat.quaternion.clone()
+  }
+})

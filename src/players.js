@@ -89,6 +89,13 @@ const spacing = 0.054
 const heels = [new Vector3(-0.055, 0.021, -0.036), new Vector3(-0.041, 0.011, 0.049)]
 const gripRotation = new Quaternion()
 const inverseBat = new Quaternion()
+const down = new Vector3(0, -1, 0)
+const relaxed = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), -PI / 2)
+function freeFist(q, forearm) {
+  const axis = v(0, 1, 0).applyQuaternion(forearm.quaternion)
+  return q.setFromUnitVectors(down, axis).multiply(relaxed)
+}
+
 const handleAxis = new Vector3(0, 1, 0)
 function elbowPole(pole, shoulder, target, elbow) {
   const axis = v().subVectors(target, shoulder).normalize()
@@ -132,7 +139,7 @@ function arm(rig, i, target, pole, bat = null, elbow, closing = 1, twist = 0) {
           r + k * (x * Math.sin(twist) + z * Math.cos(twist)),
         )
       gripRotation.multiply(transport.setFromAxisAngle(handleAxis, roll))
-    }
+    } else if (twist) gripRotation.multiply(transport.setFromAxisAngle(handleAxis, twist))
     if (closing < 1) gripRotation.slerp(hand.quaternion, 1 - closing)
     target = v().copy(heel).applyQuaternion(gripRotation).multiplyScalar(closing).add(target)
   }
@@ -142,8 +149,14 @@ function arm(rig, i, target, pole, bat = null, elbow, closing = 1, twist = 0) {
   if (hand) {
     hand.position.copy(target)
     if (bat) hand.quaternion.copy(gripRotation)
-    else hand.quaternion.copy(rig.arms[i][1].quaternion)
-    if (!bat && rig.root.name !== 'umpire') hand.rotateY(-sign * 1.35)
+    else if (rig.bat) {
+      // Keep the free fist in line with the forearm even as it swings
+      // through forward, where the sleeve's facing direction flips.
+      freeFist(hand.quaternion, rig.arms[i][1])
+    } else {
+      hand.quaternion.copy(rig.arms[i][1].quaternion)
+      if (rig.root.name !== 'umpire') hand.rotateY(-sign * 1.35)
+    }
     if (rig.bat) hand.position.sub(v().copy(heels[i]).applyQuaternion(hand.quaternion))
   }
 }
@@ -993,7 +1006,7 @@ function walkIn(rig, t) {
     join,
   )
   free.z -= 0.25 * Math.sin(PI * join)
-  rig.arms[0][2].rotation.set(0.8 - 0.36 * stride, 0.28, -0.1)
+  rig.arms[0][2].rotation.set(0.8 - 0.36 * stride, 0.28, -1.08)
   arm(rig, 0, free, v(-0.6, -0.42, 0.79), rig.bat, mix(-2.138, -2 * PI + guardElbows[0], join), join)
 }
 
@@ -1191,6 +1204,10 @@ function bowling(rig, t, { runPhase, spin = false }) {
   rig.hand.position.copy(ball)
 }
 
+const carryUp = new Vector3(-0.161, 0.552, 0.85)
+const carryFrame = new Object3D()
+frame(carryFrame, carryUp, v(0, 0, 1))
+
 function running(rig, t, { groundBat = 0, spin = false }) {
   const approach = spin && t < 0
   const phase = t * 2 * PI
@@ -1211,12 +1228,21 @@ function running(rig, t, { groundBat = 0, spin = false }) {
       wrist.z -= 0.04
       wrist.y = 1.02 + 0.134 * Math.sin(phase)
     }
-    if (lunge) wrist.lerp(i ? v(0.256, 0.535, -0.795) : v(-0.365, 1.023, 0.137), lunge)
-    arm(rig, i, wrist, v(0.16 * (2 * i - 1), -1, 0.98))
+    if (lunge) wrist.lerp(i ? v(0.256, 0.5304, -0.795) : v(-0.365, 1.023, 0.137), lunge)
+    arm(
+      rig,
+      i,
+      wrist,
+      v(0.16 * (2 * i - 1), -1, 0.98),
+      null,
+      rig.bat && !i ? -1.93 - lunge * 0.39 : undefined,
+    )
   }
   if (rig.bat) {
     rig.bat.position.copy(rig.hand.position)
-    const up = v(-0.161, 0.552 + 0.16 * Math.sin(phase), 0.85 + 0.177 * Math.cos(phase)).normalize()
+    const up = v(0, 0.16 * Math.sin(phase), 0.177 * Math.cos(phase))
+      .add(carryUp)
+      .normalize()
     up.lerp(v(-0.109, 0.707, 0.699).normalize(), lunge)
     frame(rig.bat, up, v(0, 0, 1))
     arm(rig, 1, rig.bat.position, v(0.16, -1, 0.98), rig.bat)
@@ -1353,6 +1379,16 @@ function gathering(rig, role, t, opts, throwing) {
   } else rig.hand.position.lerp(center, 1 - ramp(t, 0, 0.16))
 }
 
+const restingBlade = new Vector3(-0.178, 0.866, -0.48)
+const restingHand = (t, side) => 0.807 + 0.037 * Math.sin(t * 3 + side)
+
+function carryAtSide(rig, up, face) {
+  rig.bat.position.copy(rig.hand.position)
+  frame(rig.bat, up, face)
+  // Turn the palm into the thigh when the blade trails behind the hip.
+  arm(rig, 1, rig.bat.position, v(1, -0.266, 0.753), rig.bat, undefined, 1, PI / 2)
+}
+
 function fielding(rig, role, action, t) {
   const keeper = role === 'keeper',
     official = role === 'umpire'
@@ -1380,14 +1416,10 @@ function fielding(rig, role, action, t) {
     if (crouch) hand = v(s * (keeper ? 0.123 : 0.228), keeper ? 0.366 : 0.58, -0.388)
     else if (lift) hand = v(s * (0.261 + 0.284 * lift), 0.816 + 1.103 * lift, -0.273 - 0.108 * lift)
     else if (official) hand = v(s * 0.025, 1.086, -0.225)
-    else hand = v(s * 0.261, 0.807 + 0.037 * Math.sin(t * 3 + s), -0.126)
+    else hand = v(s * 0.261, restingHand(t, s), -0.126)
     arm(rig, i, hand, v(s, -0.266, 0.753))
   }
-  if (rig.bat) {
-    rig.bat.position.copy(rig.hand.position)
-    frame(rig.bat, v(-0.178, 0.866, -0.48), v(0, 0, 1))
-    arm(rig, 1, rig.bat.position, v(1, -0.266, 0.753), rig.bat)
-  }
+  if (rig.bat) carryAtSide(rig, restingBlade, v(0, 0, 1))
 }
 
 const signals = new Set(['six', 'four', 'wide', 'noBall', 'legBye', 'bye', 'dismiss'])
@@ -1452,26 +1484,27 @@ function salute(rig, t) {
   )
   leg(rig, 0, -0.168, 0, -0.056, 0.143)
   leg(rig, 1, 0.168, 0, 0.056, -0.143)
-  arm(rig, 0, v(-0.261, 0.776 + 0.087 * lift, -0.126), v(-1, -0.266, 0.753))
+  arm(rig, 0, v(-0.261, restingHand(0, -1) + 0.087 * lift, -0.126), v(-1, -0.266, 0.753))
   const grip = v(
     0.261 + 0.266 * lift + 0.211 * reach,
-    0.838 + 0.901 * lift,
+    restingHand(0, 1) + 0.901 * lift,
     -0.126 - 0.241 * lift - 0.113 * reach,
   )
   arm(rig, 1, grip, v(1, -1, 0.2))
-  rig.bat.position.copy(rig.hand.position)
   // Rotate around the outside of the shoulder so the blade clears the cap.
-  const arc = 0.2 + lift * 2.58 + scan * 0.133
-  frame(rig.bat, v(-Math.sin(arc), Math.cos(arc), -0.48 + 0.59 * lift), v(0.24 * lift, 0, 1))
-  arm(rig, 1, rig.bat.position, v(1, -0.266, 0.753), rig.bat)
+  const up = v()
+    .copy(restingBlade)
+    .applyAxisAngle(v(0, 0, 1), lift * 2.58 + scan * 0.133)
+  up.z += 0.58 * lift
+  carryAtSide(rig, up, v(0.24 * lift, 0, 1))
 }
 
 const forward = new Vector3(0, 0, -1)
 const transport = new Quaternion()
 const identity = new Quaternion()
 
-// The top glove lets go after a dismissal. Blending the arm and
-// handle separately would pull the bottom glove off the rotating shaft.
+// Carry the elbow bend through a turn without interpolating the forearm
+// independently of the wrist.
 function bendAngle([upper, forearm, hand], i) {
   const axis = v()
     .copy(heels[i])
@@ -1485,20 +1518,44 @@ function bendAngle([upper, forearm, hand], i) {
   return Math.atan2(pole.y, pole.x)
 }
 
-function releaseGrip(rig, blend, roll, start, end) {
+// Interpolate the carrying glove in handle space. It slides up from the
+// lower grip on release and stays put when a runner turns or slows down.
+function carryState({ bat, arms }) {
+  const palm = arms[1][2]
+  const inverse = inverseBat.copy(bat.quaternion).invert()
+  return {
+    offset: v().subVectors(palm.position, bat.position).applyQuaternion(inverse).y,
+    wrist: heels[0].clone().applyQuaternion(arms[0][2].quaternion).add(arms[0][2].position),
+    free: freeFist(new Quaternion(), arms[0][1]).invert().multiply(arms[0][2].quaternion),
+    roll: new Quaternion().multiplyQuaternions(inverse, palm.quaternion),
+    bend: arms.map(bendAngle),
+  }
+}
+
+function blendCarry(rig, blend, start, end) {
   const { bat, torso } = rig
   const palm = rig.arms[1][2]
-  palm.quaternion.copy(bat.quaternion).multiply(roll.slerp(identity, blend))
+  // Clear the chest before folding the elbow back for the first stride.
+  const release = (-start.offset / spacing) * Math.sin(PI * blend)
+  bat.position.z -= Math.max(0, bat.position.z + 0.604) * release
+  palm.quaternion.copy(bat.quaternion).multiply(start.roll.slerp(end.roll, blend))
   palm.position
-    .set(0, -spacing * (1 - blend), 0)
+    .set(0, mix(start.offset, end.offset, blend), 0)
     .applyQuaternion(bat.quaternion)
     .add(bat.position)
   for (let i = 0; i < 2; i++) {
     const [upper, , hand] = rig.arms[i]
-    const wrist = v().copy(heels[i]).applyQuaternion(hand.quaternion).add(hand.position)
-    const turn = end[i] - start[i]
+    const wrist = i
+      ? v().copy(heels[i]).applyQuaternion(hand.quaternion).add(hand.position)
+      : start.wrist.lerp(end.wrist, blend)
+    const turn = end.bend[i] - start.bend[i]
     const pole = v()
-    elbowPole(pole, upper.position, wrist, start[i] + blend * Math.atan2(Math.sin(turn), Math.cos(turn)))
+    elbowPole(
+      pole,
+      upper.position,
+      wrist,
+      start.bend[i] + blend * Math.atan2(Math.sin(turn), Math.cos(turn)) - (i ? release * 1.28 : 0),
+    )
     limb(
       rig.arms[i],
       upper.position,
@@ -1509,6 +1566,10 @@ function releaseGrip(rig, blend, roll, start, end) {
       0.348,
     )
     if (i) rig.hand.position.copy(wrist)
+    else {
+      freeFist(hand.quaternion, rig.arms[0][1]).multiply(start.free.slerp(end.free, blend))
+      hand.position.copy(wrist).sub(v().copy(heels[0]).applyQuaternion(hand.quaternion))
+    }
   }
 }
 
@@ -1529,11 +1590,7 @@ export function createPlayer(options = {}) {
     if (opts.from) {
       const { from, blend, ...target } = opts
       pose(from.action, from.t, from.opts)
-      const roll =
-        action === 'out' && rig.bat && rig.arms[1][2]
-          ? rig.bat.quaternion.clone().invert().multiply(rig.arms[1][2].quaternion)
-          : null
-      const start = roll && rig.arms.map(bendAngle)
+      const start = rig.bat && rig.arms[1][2] && carryState(rig)
       previous ??= rig.root.children.map(() => ({
         position: new Vector3(),
         quaternion: new Quaternion(),
@@ -1545,13 +1602,20 @@ export function createPlayer(options = {}) {
         previous[i].scale.copy(joint.scale)
       })
       pose(action, t, target)
-      const end = roll && rig.arms.map(bendAngle)
+      const end = start && carryState(rig)
       rig.root.children.forEach((joint, i) => {
         joint.position.lerp(previous[i].position, 1 - blend)
-        joint.quaternion.slerp(previous[i].quaternion, 1 - blend)
+        if (joint === rig.bat && action === 'run') {
+          // Choose the turn from the fixed carry angle. Adding stride sway
+          // afterwards keeps a high finish from switching arcs at 180°.
+          const neutral = carryFrame.quaternion
+          const sway = transport.copy(neutral).invert().multiply(joint.quaternion)
+          joint.quaternion.slerpQuaternions(previous[i].quaternion, neutral, blend)
+          joint.quaternion.multiply(sway.slerp(identity, 1 - blend))
+        } else joint.quaternion.slerp(previous[i].quaternion, 1 - blend)
         joint.scale.lerp(previous[i].scale, 1 - blend)
       })
-      if (roll) releaseGrip(rig, blend, roll, start, end)
+      if (start) blendCarry(rig, blend, start, end)
       return
     }
     cursor = 0
