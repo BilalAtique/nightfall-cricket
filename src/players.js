@@ -112,6 +112,9 @@ function arm(rig, i, target, pole, bat = null, elbow, closing = 1, twist = 0) {
     gripRotation.copy(bat.quaternion)
     if (elbow != null) {
       elbowPole(pole, shoulder, target, elbow)
+      // Start each hand on its own side of the grip. Most of the turn
+      // comes from the blade. The cuff follows by only a few degrees.
+      twist += i ? 0.21 : -0.145
       const reach = shoulder.distanceTo(target)
       const bend = Math.sqrt(Math.max(0.0001, 0.33 ** 2 - (reach / 2) ** 2))
       const approach = v().subVectors(shoulder, target).multiplyScalar(0.5).addScaledVector(pole, bend)
@@ -120,7 +123,7 @@ function arm(rig, i, target, pole, bat = null, elbow, closing = 1, twist = 0) {
       const z = heel.x * approach.x + heel.z * approach.z
       // Bias toward the authored twist when the arm points along the shaft.
       // A free atan2 can flip the glove by 180 degrees at that singularity.
-      const k = i ? 0.69 : 0.55
+      const k = i ? 0.086 : 0.076
       const r = Math.hypot(x, z) + 0.002
       const roll =
         twist +
@@ -233,7 +236,7 @@ function guardTargets(ready = 0, breath = 0) {
   return { torso, grip, blade }
 }
 
-const guardElbows = [2.71, -0.84]
+const guardElbows = [2.94, -1.22]
 
 function guard(rig, ready, breath) {
   const { torso, grip, blade } = guardTargets(ready, breath)
@@ -335,13 +338,14 @@ function batting(rig, t, opts) {
     0.338 + 0.362 * low,
     kneel,
   )
-  // Bring the handle through in front of the pad on a grounded drive.
+  // Bring the handle through in front of the pad on a drive.
   // Preserve the existing flatter path for a ball outside the normal reach.
   const straight =
-    type === 'drive' && !loft
+    type === 'drive'
       ? ramp(y, 0.06, 0.315) * (1 - ramp(y, 0.82, 1.05)) * ramp(x, -0.118, 0.135) * (1 - ramp(x, 0.82, 1.18))
       : 0
-  if (straight) strike.lerp(v(-0.215 + 0.6 * (x - 0.32), -0.97, 0.02).normalize(), straight).normalize()
+  if (straight)
+    strike.lerp(v(-0.215 + 0.6 * (x - 0.32), -0.97, loft ? -0.066 : 0.02).normalize(), straight).normalize()
   const across = Math.sin(aim)
   const pitch = Math.atan2(-strike.z, -strike.y)
   const bank = Math.asin(strike.x)
@@ -383,8 +387,8 @@ function batting(rig, t, opts) {
     [0, 0.432, 0.914, 0.114],
     [0.16, 0.447, 1.004, 0.165],
     [0.166, 0.448, 1.008, 0.168],
-    [0.259, 0.542 + shift * 0.19, (block ? 0.942 : 1.083) + 0.132 * high, block ? 0.093 : 0.167],
-    [0.357, 0.522 + shift * 0.41, 1.039 + 0.16 * high - 0.159 * kneel, 0.044 + 0.074 * back],
+    [0.259, 0.55 + shift * 0.19, (block ? 0.942 : 1.083) + 0.132 * high, block ? 0.093 : 0.167],
+    [0.357, 0.547 + shift * 0.41, 1.039 + 0.16 * high - 0.159 * kneel, 0.044 + 0.074 * back - 0.2 * straight],
     [
       0.402,
       mix(hands.x, 0.482, 0.404) + 0.115 + 0.073 * (1 - ramp(x, -0.022, 0.26)),
@@ -402,8 +406,8 @@ function batting(rig, t, opts) {
     [0, -1.192, 0.273, 0],
     [0.16, -1.914, 0.221, -0.22],
     [0.166, -1.94, 0.22, -0.228],
-    [0.251, block ? -1.417 : backFoot ? -2.174 : -2.537, 0.14 + 0.18 * back, -0.405],
-    [0.325, block ? -1.19 : -2.105, 0.196 + 0.28 * back, -0.217],
+    [0.251, block ? -1.417 : backFoot ? -2.174 : -2.537, 0.222 + 0.114 * back, -0.405],
+    [0.325, block ? -1.19 : -2.105, 0.27 + 0.13 * back, -0.217],
     [0.386, -0.934 + 0.338 * high, 0.334 + 0.653 * high + 0.412 * kneel, face * 0.398],
     [0.45, pitch, bank, face],
     [
@@ -418,9 +422,9 @@ function batting(rig, t, opts) {
   ])
   const direction = bladeDirection(motion.x, motion.y)
   const top =
-    mix(2.71, block ? 2.423 : backFoot ? 2.626 : sweep ? 2.318 : 2.185, hit) +
+    mix(guardElbows[0], block ? 2.423 : backFoot ? 2.626 : sweep ? 2.318 : 2.185, hit) +
     follow * (block ? 0.066 : cross ? 0.39 : 0.739)
-  const bottom = -0.84 + 0.196 * loaded - 0.372 * hit - follow * (block ? 0.05 : 1.154)
+  const bottom = mix(guardElbows[1], -1.212, hit) + 0.196 * loaded - follow * (block ? 0.05 : 1.154)
   const reach = ramp(t, 0.377, 0.45) * (1 - ramp(t, 0.45, 0.522))
   // Keep the upper elbow clear of the ribs while loading. On a cross-bat
   // shot, shorten the extension as the bottom wrist comes over the top.
@@ -433,35 +437,35 @@ function batting(rig, t, opts) {
       (cut ? 0.094 : 0.137) * ramp(t, 0.45, 0.525) * (1 - ramp(t, 0.57, 0.7)) +
       0.103 * high * ramp(t, 0.45, 0.493) * (1 - ramp(t, 0.51, 0.59))
   // Keep a little space under the leading elbow as the drive clears the pad.
-  else if (!block) grip.x += 0.055 * ramp(t, 0.45, 0.493) * (1 - ramp(t, 0.492, 0.589))
+  else if (!block) grip.x += 0.043 * ramp(t, 0.45, 0.493) * (1 - ramp(t, 0.492, 0.589))
   const elbows = [
     top +
-      load * 0.2 +
+      load * 0.31 +
       0.36 * (cross || block ? 0 : 1) * ramp(t, 0.445, 0.49) * (1 - ramp(t, 0.491, 0.56)) +
-      0.98 * ramp(t, 0.206, 0.29) * (1 - ramp(t, 0.383, 0.453)) +
+      0.72 * ramp(t, 0.206, 0.29) * (1 - ramp(t, 0.383, 0.453)) +
       (cross ? 0.26 : -0.29) * drive +
       leadOut * 0.69,
     bottom -
-      0.26 * load +
+      0.3 * load +
       (cross ? 1.24 : 1.03) * drive +
       wristTurn * 1.19 +
       leadOut * (sweep ? 1.29 : cross ? 0.53 : -0.16) +
-      (loft && !cross ? 1.04 : 0) * ramp(t, 0.333, 0.44) * (1 - ramp(t, 0.45, 0.515)),
+      (backFoot ? 1.96 : 1.31) * ramp(t, 0.164, 0.33) * (1 - ramp(t, 0.356, 0.45)),
   ]
-  motion.z += load * 0.34 + 1.82 * wristTurn - (cross ? 0.72 : 0.176) * leadOut
-  const close = block ? 0 : ramp(t, 0.34, 0.436)
-  const twist = [
-    0.38 * load - 0.46 * drive + (backFoot ? 0.76 : 0) * ramp(t, 0.16, 0.228) * (1 - ramp(t, 0.27, 0.337)),
-    -0.23 * load +
-      close * (cross ? 0.62 : loft ? 1.79 : 1.04) * (1 - wristTurn) +
-      wristTurn * 0.92 +
-      (sweep ? -0.39 : -0.094) * leadOut,
-  ]
-  // Roll the wrists after contact. A drive carries the lower elbow away
-  // from the helmet. A pull or sweep finishes around the front shoulder.
+  motion.z += load * 0.19 + 1.82 * wristTurn - (cross ? 0.72 : 0.176) * leadOut
+  // A soft lower hand allows the blade to turn over only after impact.
+  const release = block ? 0 : ramp(t, 0.454, 0.542)
   const finishRoll = ramp(t, 0.539, 0.725)
-  if (loft && !cross && !block) twist[1] += 0.48 * finishRoll
-  if (pull || sweep) twist[0] -= (sweep ? 0.73 : 0.44) * finishRoll
+  const twist = [
+    0.05 * load -
+      (cross ? 0.18 : 0.09) * hit -
+      (cross ? 0.22 : 0.45) * release -
+      (sweep ? 0.65 : pull ? 0.44 : 0) * finishRoll,
+    -0.05 * load +
+      (block ? 0.03 : cross ? 0.18 : 0.17) * hit +
+      (cross ? 0.81 : 0.9) * release +
+      (loft && !cross ? 0.74 : 0) * finishRoll,
+  ]
   if (straight) {
     elbows[0] +=
       straight * (0.11 + 0.55 * ramp(y, 0.4, 0.82)) * ramp(t, 0.356, 0.45) * (1 - ramp(t, 0.49, 0.57))
@@ -714,7 +718,7 @@ function walkIn(rig, t) {
   const up = v().copy(blade).negate()
   rig.bat.position.copy(grip)
   frame(rig.bat, up, v().crossVectors(v(1, 0, 0), up))
-  arm(rig, 1, v().copy(grip).addScaledVector(blade, spacing), v(0.65, -0.48, 1), rig.bat, -0.84)
+  arm(rig, 1, v().copy(grip).addScaledVector(blade, spacing), v(0.65, -0.48, 1), rig.bat, guardElbows[1])
   const free = v(-0.274, 0.804 + 0.052 * stride, -0.104 + 0.19 * stride).lerp(
     v().copy(grip).addScaledVector(blade, -spacing),
     join,
