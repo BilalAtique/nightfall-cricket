@@ -2059,19 +2059,33 @@ function willowPrint({ secondary }) {
   return map
 }
 
+// Local -Z is the striking face. The bat markers remain on the central
+// Y axis. The toe curves up from -736 mm and the face is 108 mm wide.
+// Rows are height, half width, spine depth, edge depth and face depth.
+const toeSections = [
+  [-0.736, 0.018, 0, 0, 0],
+  [-0.7359, 0.018, 0.003, 0.002, 0.003],
+  [-0.735, 0.035, 0.011, 0.008, 0.015],
+  [-0.732, 0.046, 0.013, 0.008, 0.017],
+  [-0.726, 0.051, 0.014, 0.009, 0.017],
+  [-0.72, 0.053, 0.015, 0.009, 0.017],
+]
+
+// Project the rounded toe onto the ground normal in bat coordinates.
+// Each row bounds the bevel on either side of the blade.
+export function toeDrop(down, side, face) {
+  let lowest = 0
+  for (const [y, width, , , depth] of toeSections) {
+    lowest = Math.max(lowest, -y * down + width * Math.abs(side) + depth * Math.abs(face))
+  }
+  return lowest
+}
+
 function blade(root, kit) {
   const a = new Part(),
     map = kit.low ? null : willowPrint(kit)
-  // Local -Z is the striking face. The bat markers remain on the central
-  // Y axis. The toe curves up from -736 mm and the face is 108 mm wide.
-  // Rows are height, half width, spine depth, edge depth and face depth.
   const sections = [
-    [-0.736, 0.018, 0, 0, 0],
-    [-0.7359, 0.018, 0.003, 0.002, 0.003],
-    [-0.735, 0.035, 0.011, 0.008, 0.015],
-    [-0.732, 0.046, 0.013, 0.008, 0.017],
-    [-0.726, 0.051, 0.014, 0.009, 0.017],
-    [-0.72, 0.053, 0.015, 0.009, 0.017],
+    ...toeSections,
     [-0.717, 0.0535, 0.0155, 0.0095, 0.017],
     [-0.703, 0.054, 0.018, 0.011, 0.017],
     [-0.667, 0.054, 0.026, 0.014, 0.017],
@@ -2097,7 +2111,7 @@ function blade(root, kit) {
     const columns = shape ?? (face === 1 ? rear : front)
     // Split the adjacent surfaces at the rubber edge. Both use the same
     // profile at the join, but share neither texture coordinates nor normals.
-    const guardEnd = 5
+    const guardEnd = toeSections.length - 1
     const surface = (u, j, guard) => {
       const [y, width, spine, edge, depth] = sections[j]
       const f = columns[Math.round(u * (columns.length - 1))]

@@ -4,7 +4,7 @@ import { Scene, Vector3 } from 'three'
 import { battingPose, battingStep } from '../src/batting.js'
 import { createBatPath } from '../src/bat-path.js'
 import { createPlayer } from '../src/players.js'
-import { makeDelivery, stepOut } from '../src/sim.js'
+import { makeDelivery, resolveShot, stepOut } from '../src/sim.js'
 
 function sample(player, g, u) {
   const pose = battingPose(g, u, player.root.scale, 84.35)
@@ -183,6 +183,50 @@ test('a straight drive presents a vertical blade and extends the front arm beyon
     assert.ok(Math.abs(top.z - toe.z) < 0.04, 'handle trails the toe at contact')
     assert.ok(top.z < boot.z, 'contact should be in front of the boot')
     assert.ok(elbow.y > top.y + 0.16 && elbow.z < top.z, 'lead elbow must stay high and forward')
+  }
+})
+
+test('a yorker meets a grounded blade with the hands and lead elbow in front of the pad', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    const top = player.root.getObjectByName('hand')
+    const front = player.root.getObjectByName('shoe')
+    const elbow = player.root.getObjectByName('forearm')
+    const bat = player.batTip.parent
+    const vertices = bat.geometry.attributes.position
+    const point = new Vector3()
+    function clearance() {
+      bat.updateWorldMatrix(true, false)
+      let low = Infinity
+      for (let i = 0; i < vertices.count; i++) {
+        low = Math.min(low, point.fromBufferAttribute(vertices, i).applyMatrix4(bat.matrixWorld).y)
+      }
+      return low
+    }
+    for (const scale of [0.961, 1.039]) {
+      player.root.scale.set(hand * scale, scale, scale)
+      for (const line of [-0.18, 0, 0.36]) {
+        const d = makeDelivery({ seed: 19, hand, speed: 140, style: 'pace', line: line * hand, length: 8.55 })
+        for (const type of ['drive', 'defend']) {
+          const shot = { timing: 0, type }
+          const g = { d, shot, r: resolveShot({ delivery: d, ...shot }) }
+          assert.ok(g.r.hit)
+          sample(player, g, 0)
+          const ball = bat.worldToLocal(new Vector3().copy(d.contact))
+          const face = new Vector3(0, 0, -1).applyQuaternion(bat.quaternion)
+          assert.ok(Math.abs(ball.x) < 1e-7 && Math.abs((-ball.z - 0.017) * scale - 0.036) < 1e-7)
+          assert.ok(ball.y >= -0.718 && ball.y < -0.66, 'the yorker must meet the lower blade')
+          assert.ok(face.y < (type === 'defend' ? -0.03 : 0.015), 'face opens under the ball')
+          assert.ok(top.position.z < front.position.z, 'hands trail the front foot')
+          assert.ok(elbow.position.y > top.position.y + 0.14 && elbow.position.z < top.position.z)
+          assert.ok(clearance() < 0.012, 'toe floats above the yorker')
+          for (let ms = -15; ms <= 15; ms++) {
+            sample(player, g, ms / 1000)
+            assert.ok(clearance() >= 0, 'an edge of the toe dug into the pitch at ' + ms + ' ms')
+          }
+        }
+      }
+    }
   }
 })
 

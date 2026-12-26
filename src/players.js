@@ -1,5 +1,5 @@
 import { Matrix4, Object3D, Quaternion, Vector3 } from 'three'
-import { model } from './player-model.js'
+import { model, toeDrop } from './player-model.js'
 
 const PI = Math.PI
 const clamp = (x, min = 0, max = 1) => Math.min(max, Math.max(min, x))
@@ -167,7 +167,7 @@ function curve(t, keys) {
   )
 }
 
-function hold(rig, grip, blade, faceAngle = 0, elbows, transfer = 0, twist) {
+function hold(rig, grip, blade, faceAngle = 0, elbows, transfer = 0, twist, ground = false) {
   const bat = rig.bat
   blade.normalize()
   const target = transfer ? v().copy(grip) : null
@@ -195,11 +195,14 @@ function hold(rig, grip, blade, faceAngle = 0, elbows, transfer = 0, twist) {
     rig.head.position.add(lean)
     grip.add(lean)
   }
-  grip.y = Math.max(grip.y, 0.006 - 0.735 * blade.y)
-  bat.position.copy(grip)
   const up = v().copy(blade).negate()
   frame(bat, up, v().crossVectors(v(1, 0, 0), up))
   bat.rotateY(faceAngle)
+  if (ground && grip.y < 0.76) {
+    const vertical = v(0, 1, 0).applyQuaternion(inverseBat.copy(bat.quaternion).invert())
+    grip.y = Math.max(grip.y, 0.001 + toeDrop(vertical.y, vertical.x, vertical.z))
+  } else grip.y = Math.max(grip.y, 0.006 - 0.735 * blade.y)
+  bat.position.copy(grip)
   for (let i = 0; i < 2; i++) {
     const palm = v()
       .copy(grip)
@@ -281,7 +284,8 @@ function batting(rig, t, opts) {
     cross = cut || pull || sweep,
     block = type === 'defend'
   const x = clamp(contact?.x ?? 0.32, -0.56, 1.28)
-  const y = clamp(contact?.y ?? 0.45, 0.036, 2.06)
+  const radius = 0.036 / rig.root.scale.z
+  const y = clamp(contact?.y ?? 0.45, radius, 2.06)
   const z = clamp(contact?.z ?? -0.65, -0.95, -0.33)
   const high = ramp(y, 0.46, 1.26)
   const low = 1 - ramp(y, 0.06, 0.42)
@@ -356,7 +360,7 @@ function batting(rig, t, opts) {
       kneel,
     )
     .normalize()
-  const spot = mix(
+  let spot = mix(
     mix(
       0.56 + 0.15 * low,
       mix(0.36, 0.584, ramp(x, 0.06, 1)) +
@@ -369,15 +373,23 @@ function batting(rig, t, opts) {
     kneel,
   )
   // Bring the handle through in front of the pad on a drive or block.
-  // Preserve the existing flatter path for a ball outside the normal reach.
-  const straight =
-    type === 'drive' || block
-      ? ramp(y, 0.06, 0.315) * (1 - ramp(y, 0.82, 1.05)) * ramp(x, -0.118, 0.135) * (1 - ramp(x, 0.82, 1.18))
-      : 0
-  if (straight)
-    strike
-      .lerp(v(-0.215 + 0.6 * (x - 0.32), -0.97, block ? 0.065 : loft ? -0.066 : 0.02).normalize(), straight)
-      .normalize()
+  // On the very lowest balls limit the lateral tilt too, so the outside
+  // edge of the rounded toe can clear the turf.
+  let straight = 0
+  if (!cross) {
+    straight = (1 - ramp(y, 0.82, 1.05)) * ramp(x, -0.118, 0.135) * (1 - ramp(x, 0.82, 1.18))
+    const forward = v(
+      -0.215 + 0.6 * (x - 0.32),
+      -0.97,
+      block ? 0.065 : loft ? -0.066 + 0.052 * low : 0.02,
+    ).normalize()
+    strike.lerp(forward, straight).normalize()
+    if (low) {
+      const limit = 0.31 + 0.25 * ramp(y, 0.036, 0.074)
+      const wide = clamp(strike.x, -limit, limit)
+      strike.lerp(v(wide, -Math.sqrt(1 - wide * wide), forward.z), low).normalize()
+    }
+  }
   const across = Math.sin(aim)
   const pitch = Math.atan2(-strike.z, -strike.y)
   const bank = Math.asin(strike.x)
@@ -390,9 +402,17 @@ function batting(rig, t, opts) {
     .crossVectors(edge, strike)
     .multiplyScalar(Math.cos(face))
     .addScaledVector(edge, -Math.sin(face))
-  const hands = v(x, y, z)
-    .addScaledVector(strike, -spot)
-    .addScaledVector(normal, -0.017 - 0.036 / rig.root.scale.z)
+  // Slide the strike point down the face for a yorker. Set the grip
+  // height from the toe first so the ground constraint in hold() never
+  // has to move the bat off the ball at impact.
+  const ballOffset = 0.017 + radius
+  if (!cross && y < 0.23) {
+    const drop = toeDrop(-strike.y, v().crossVectors(strike, normal).y, normal.y)
+    const height = drop + normal.y * ballOffset
+    const grounded = clamp((height + 0.005 - y) / -strike.y, 0.56, 0.718)
+    spot = mix(grounded, spot, ramp(y, 0.12, 0.23))
+  }
+  const hands = v(x, y, z).addScaledVector(strike, -spot).addScaledVector(normal, -ballOffset)
   const finish = block
     ? v(hands.x + 0.172 * (1 - ramp(x, -0.35, 0.06)), hands.y + 0.015, hands.z - 0.028)
     : sweep
@@ -571,7 +591,7 @@ function batting(rig, t, opts) {
     twist[1] -= 0.1 * rollOver
   }
   const direction = bladeDirection(motion.x, motion.y)
-  hold(rig, grip, direction, motion.z, elbows, reach, twist)
+  hold(rig, grip, direction, motion.z, elbows, reach, twist, !cross)
   const lead = backFoot ? ramp(t, 0.232, 0.408) : stride
   const frontX = backFoot
     ? shift * 0.5 - (pull ? 0.196 : 0.084)
