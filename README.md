@@ -1,39 +1,61 @@
-# Nightfall Cricket
+# Nightfall Cricket 1.1
 
-An original offline landscape cricket game. The Android app loads a bundled Three.js game inside a hardware-accelerated WebView. It requires no account, internet permission or asset downloads.
+An original offline 3D cricket game for Android, with a standalone desktop edition. Six fictional teams play at Crescent Oval, Willow Park and Harbour End. Each venue has daylight and floodlit conditions. No accounts, ads, network permissions or downloads after installation.
 
 ## Play
 
-Open **Nightfall-Cricket.apk** on an Android phone, install it and rotate the phone sideways. This is a local debug-signed build for testing. Android 8 (API 26) is the manifest minimum. A modern Android System WebView with WebGL 2 and GPU support is necessary. Use **Settings → Graphics → Smooth** if the device struggles.
+Install **Nightfall-Cricket.apk** on Android and hold the phone sideways. The APK is a local debug-signed build. It targets Android 15 and declares Android 8 as the minimum. It needs an up-to-date Android System WebView with hardware-accelerated WebGL 2. If the game feels slow, select **Settings → Graphics → Smooth**. Use **Detail** on faster devices.
 
-On desktop, open the standalone **index.html** in Chrome. All art, code, fonts and sound effects are embedded. Local file saves depend on browser storage permissions. The app and desktop edition keep separate records.
+If version 1.0 is already installed from the same build machine, install 1.1 over it to keep the local save. Uninstalling erases saved games and records. Existing saves receive the original ground and a balanced pitch. Only deliveries played in 1.1 can appear in highlights.
 
-- **Chase** gives you a target. On Club the default is 17 runs in 12 balls.
-- **Match** lets you bat and bowl against the CPU. Choose either innings first. Each team has 1, 2, 5, 10 or 20 overs.
-- **Cup** plays a six-team league. The other two fixtures each round use the same ball simulator. The top two on points and net run rate go to the final. A tied final leads to a one-over, two-wicket decider.
-- **Practice** cycles through mixed deliveries or specific bowling styles. Wickets do not end practice. Practice preserves a saved match.
+On desktop, open the standalone **index.html** in Chrome. Art, fonts, sound and code are embedded. Local file saves depend on browser storage permissions. The Android and desktop editions keep separate records.
 
-## Controls
+### Choose a game
 
-Drag on the circular map to aim. White dots are fielders. Start with Auto Shot, or tap it to select a drive, pull, cut or sweep. Aim straight against full deliveries and square on short ones. Tap **Ready**. Press **Ground**, **Loft** or **Block** as the moving marker enters green. A short press is enough. The window accounts for the time the bat takes to reach the ball. Aiming into the same gap repeatedly can make the opposition change its field.
+- **Chase** sets a target. The default is 17 runs in 12 balls. Club, Pro and Elite require 8, 10 and 12 runs per over respectively, plus one run to win.
+- **Match** gives you both innings. Choose who bats first or call the toss. Play 1, 2, 5, 10 or 20 overs per side.
+- **Cup** is a six-team league. Each round simulates two other fixtures ball by ball. Points and net run rate decide the top two. A tied final goes to a one-over, two-wicket decider.
+- **Practice** lets you switch hands and drill a particular delivery. Wickets do not end practice. Your saved match stays intact.
 
-When bowling, choose pace, swing, seam, spin or a slower ball. Drag the pitch marker to set line and length. The field button opens presets and lets you move nine fielders individually. Tap **Bowl**, then **Release** as the marker crosses green. A very late press can yield a no-ball. Missing the press uses an automatic, inaccurate release.
+Tap the ground or lighting on the setup screen to change it. Balanced gives even bounce. Green promotes seam movement. Dry gives spinners more grip. The pitch accumulates wear at actual landing positions. Handedness changes the off side, the stroke and the field. LHB marks a left-hander on strike.
 
-Tap the score for batting and bowling figures. Switch innings using the team tabs. Scroll the numbers to see all eleven batters and the bowling analysis. Tap **Wagon wheel** to switch to the pitch map. Tap **Replay** after a delivery, use the slider to freeze and scrub, and tap **Side** to cycle through side, end-on and aerial cameras.
+### Batting
 
-The Android back button pauses a live match. The app saves the last completed ball and cup standings locally. Leaving during a delivery returns to its start. Confirming a new match replaces the saved match.
+Drag the circular map to aim between the white fielders. Aim straight against full deliveries and square against short ones. Tap **Auto shot** to override the suggested drive, cut, pull or sweep. Press **Ready**. Tap **Ground**, **Loft** or **Block** as the marker enters green. The marker accounts for the time your bat takes to arrive. You can also swipe across the field, lifting your finger in green. A longer swipe lofts the ball.
 
-Desktop shortcuts include Space to start a delivery, play a ground shot, release the ball, skip or continue, L to loft, B to block, left/right arrows to aim, up to reset aim, R to replay and Escape to go back.
+Against a spinner, tap **Step out** to advance before hitting. You meet the ball earlier and can drive harder. If you miss, the keeper may stump you. Tap the button again before the run-up to stay at home.
+
+In **Settings**, choose Crease, High, Broadcast or Helmet. The field map and swipe direction follow the batting camera. Turn off the timing guide to play by sight.
+
+Running defaults to automatic. Select **Settings → Running → Call runs** to decide. After contact, tap **Run +** for each run, or **Wait** to cancel a run you have not started. Late calls leave the fielders more time to get the ball back.
+
+### Bowling
+
+Tap the bowler's name before an over to change the attack. Each team has five specialists with over limits. Pick a delivery and drag the target to change line and length. Pace bowlers offer swing, seam and slower balls. Leg spin offers the googly. Off spin offers the arm ball. Both offer topspin.
+
+Open the field control for presets or drag any of the nine white markers. Tap **Bowl**, then **Release** as the marker crosses green. A very late release risks a no-ball. Missing the press produces an inaccurate automatic release.
+
+### Watch the match
+
+Tap the score for batting, bowling, partnerships and fall of wickets. Switch innings with the tabs and scroll the table to see all players. Tap **Wagon wheel** to cycle through the pitch map and run graph. Extras off illegal deliveries increase the score without advancing the over.
+
+After each delivery, tap **Replay**. Scrub the slider, cycle the camera from Side to End on, Aerial and Crease, or change playback speed. **Tracking** shows the ball path with an optional side view. A dashed line after impact is a projection. LBW checks explain the decision. **Run check** and **Stump check** let you step through the crease decision a frame at a time. These tools do not change the score.
+
+Use **Highlights** at the innings break or on the result screen to replay boundaries, wickets, tight finishes and the final ball. The game rebuilds these from saved delivery inputs. There is no video upload or recording permission.
+
+The Android back button pauses play. The app saves completed deliveries, cup standings and career totals on the device. Leaving partway through a delivery returns to its start. Starting another match replaces the saved match after confirmation.
+
+On desktop, Space starts, plays a ground stroke, releases, skips or continues. L lofts, B blocks, Y calls a run and N cancels a pending run. Left and right adjust aim. Up resets aim. R replays. Escape goes back.
 
 ## Simulation and limits
 
-The game uses a 20.12 m wicket spacing and a 68 m circular boundary. A seeded release model simulates drift, drag, swing, seam, turn and bounce. Struck balls use 120 Hz trajectory integration. Fielders have reaction time, acceleration and reach. The runners use the simulated pickup and throw time. The CPU chooses an aim and timing before resolving the shot.
+The game uses 20.12 m between wickets and a circular 68 m boundary. The release model simulates drag, drift, swing, seam, turn, bounce and ball wear. Struck-ball flight advances at 120 Hz. Fielders have reaction times, acceleration and reach. Running compares the crease crossing to the fielding and throw times. The CPU chooses its stroke before resolving contact, accounting for the batter, field, remaining wickets, match phase and target.
 
-This is a single-player game with fictional teams, procedurally modelled players, one stadium and two lighting conditions. The cover art is separate from the live 3D graphics. Running, catching and throwing are automatic. Timing assists vary with difficulty. The simulation includes bowled, caught, run-out, LBW, wides, leg byes, no-balls and free hits. It simplifies pad contact and front-foot faults and does not implement every law, umpire review, field restriction, stumping or weather interruption. There is no online multiplayer, licensed roster, store release or cloud backup.
+This is a single-player simulation with procedural characters, original stadiums and a separate illustrated cover. Timing assistance varies by difficulty. The game includes bowled, caught, stumpings against spin, run-outs, LBW, byes, wides, leg byes, no-balls and free hits. It simplifies pad contact, front-foot faults, running and some scoring decisions. It omits field restrictions, review challenges, weather interruptions, online multiplayer, licensed players and cloud saves.
 
 ## Rebuild
 
-Use Node 22 or later, npm, JDK 17, Android SDK platform 35 and Build Tools 35.0.0. Set ANDROID_HOME if the SDK is outside the default macOS location. The APK script uses the standard Android debug keystore and creates one if missing. Keep that keystore private.
+Use Node 22 or later, npm, JDK 17, Android SDK platform 35 and Build Tools 35.0.0. Set ANDROID_HOME if the SDK is outside the default macOS location. The build uses the standard Android debug keystore and creates one if missing. Keep that keystore private.
 
 ```sh
 npm ci
@@ -42,8 +64,12 @@ npm run check
 npm run apk
 ```
 
-The output files are dist/index.html and dist/Nightfall-Cricket.apk. The APK script checks the signature. Run npm run playthrough with Chrome installed for a touch-driven two-innings test that exercises replay, reload, custom fields, scorecards, CPU batting, cup progression and practice. It writes screenshots under .work/playthrough.
+The output files are dist/index.html and dist/Nightfall-Cricket.apk. The APK script checks the signature. With Chrome installed, run `npm run playthrough` for a touch-driven cup test and `npm run scenarios` for targeted late-over situations, manual runs and stumpings. Both operate on the packaged offline HTML. The latter seeds local save fixtures. Screenshots go under .work.
 
 ## Assets
 
-The local Three.js, Inter and Anton license notices are embedded at the end of the standalone HTML. The cover was made with the built-in image generator using assets/cover-prompt.txt. Stadium murmur, a crowd roar and the willow impact were generated with Sound and edited for level and duration. Other cues are synthesized during play. The ground, crowd textures, kit, player rigs and animation are built from code.
+The Three.js, Inter and Anton license notices are embedded in the standalone HTML. The cover was made with the built-in image generator using assets/cover-prompt.txt. Sound generated the crowd, commentary, willow impact, footfalls, wicket clacks and pad and glove effects. Clips were edited for timing and levels. The game synthesizes other cues. The stadiums, crowds, pitch, player models, animation rigs and kit are built from code.
+
+## Calibration
+
+Run `node tools/balance.mjs` to simulate 100 seeded 20-over first innings for each of the nine pitch and difficulty combinations against a balanced field. The script also checks extras, dismissals and batting totals. These figures measure the CPU under controlled conditions. Human matches vary with shot timing, line, length and field settings.

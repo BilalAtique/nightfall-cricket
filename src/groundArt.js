@@ -403,23 +403,74 @@ function strip(rand, kind, day) {
   return texture(ctx)
 }
 
+// The camera always looks up the same axis, while the batters change ends
+// each over. Reorient old marks every six balls, including on replay seeks.
+export function wearHistory(m) {
+  const marks = []
+  const over = Math.floor(m.i.balls / 6)
+  for (const innings of [m.first, m.i]) {
+    if (!innings) continue
+    for (const b of innings.log.slice(-280)) {
+      const end = (over + Math.floor(b.ball / 6)) % 2 ? -1 : 1
+      if (b.pitch && !b.fullToss) marks.push([b.pitch.x * end, b.pitch.z * end, 0])
+      marks.push(
+        [0.83 * end, -8.92 * end, 1],
+        [-0.32 * (b.hand ?? 1) * end, (b.advance ? 7.9 : 9.14) * end, 2],
+      )
+    }
+  }
+  return marks
+}
+
+// A small transparent mask holds actual pitch marks and stud scuffs.
+// Only upload it between balls. Rebuild from the log, never wall time.
+function drawWear(ctx, marks, kind) {
+  ctx.clearRect(0, 0, 256, 1536)
+  if (!marks.length) return
+  const rand = randomSource(5735)
+  ctx.save()
+  ctx.translate(128, 768)
+  ctx.scale(60, 60)
+  for (const [x, z, foot] of marks) {
+    if (!foot) {
+      const s = kind === 'dry' ? 0.053 : 0.039
+      gradient(ctx, x, z, s * 1.45, '#4a3118cb', '#4f2f0e00')
+      ctx.fillStyle = '#ffdda873'
+      ctx.fillRect(x - 0.023, z + s * 0.49, 0.048, 0.016)
+      continue
+    }
+    ctx.save()
+    ctx.translate(x + (rand() - 0.5) * 0.44, z + (rand() - 0.5) * 0.55)
+    ctx.rotate(rand() * 0.7 + (foot === 1 ? -0.24 : 0.72))
+    ctx.fillStyle = kind === 'green' ? '#9e713236' : '#57361924'
+    for (let j = 0; j < 8; j++)
+      ctx.fillRect(rand() * 0.11 - 0.055, rand() * 0.2 - 0.1, 0.014 + rand() * 0.019, 0.018 + rand() * 0.062)
+    ctx.restore()
+  }
+  ctx.restore()
+}
+
 export function turf(day, kind = 'balanced', heritage = false) {
   const rng = randomSource(423)
   const material = new THREE.MeshLambertMaterial({ map: outfield(rng, day, heritage) })
   const detail = grassGrain(rng),
     pitch = strip(rng, kind, day)
-  // These two textures live only in shader uniforms, outside material.map.
+  const marks = canvas(256, 1536),
+    wear = texture(marks)
+  // These textures live only in shader uniforms, outside material.map.
   material.addEventListener('dispose', () => {
     detail.dispose()
     pitch.dispose()
+    wear.dispose()
   })
   // Blend the playing strip in the grass shader so all shadows cross the
   // crease with no z-fighting or halo at the edges of the cut surface.
   material.onBeforeCompile = (shader) => {
     shader.uniforms.grassDetail = { value: detail }
+    shader.uniforms.wearMask = { value: wear }
     shader.uniforms.playingStrip = { value: pitch }
     shader.fragmentShader =
-      'uniform sampler2D grassDetail;\nuniform sampler2D playingStrip;\n' +
+      'uniform sampler2D grassDetail;\nuniform sampler2D playingStrip;\nuniform sampler2D wearMask;\n' +
       shader.fragmentShader.replace(
         '#include <map_fragment>',
         `
@@ -427,6 +478,8 @@ export function turf(day, kind = 'balanced', heritage = false) {
         vec2 surfaceMeters = (vMapUv - 0.5) * 150.0;
         vec2 stripUv = surfaceMeters / vec2(7.68, 25.6) + 0.5;
         vec4 baked = texture2D(playingStrip, stripUv);
+        vec4 scuffs = texture2D(wearMask, surfaceMeters / vec2(4.266667,25.6) + 0.5);
+        baked.rgb = mix(baked.rgb, scuffs.rgb, scuffs.a * .79);
         // Distant mip levels can bleed the pitch into the entire outfield
         // when sampling the clamped outer texels at a shallow angle.
         vec2 edge = abs(stripUv - 0.5);
@@ -441,6 +494,10 @@ export function turf(day, kind = 'balanced', heritage = false) {
   const field = new THREE.Mesh(new THREE.PlaneGeometry(150, 150), material)
   field.rotation.x = -Math.PI / 2
   field.receiveShadow = true
+  field.updateWear = (m) => {
+    drawWear(marks, wearHistory(m), kind)
+    wear.needsUpdate = true
+  }
   field.name = 'Outfield and rolled wicket'
   return field
 }

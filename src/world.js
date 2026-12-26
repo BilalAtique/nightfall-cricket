@@ -157,6 +157,12 @@ export class World {
     this.fill.color.setHex(day ? 0xbadaff : 0xb3d6ff)
     this.fill.intensity = day ? 0.33 : 0.7
     this.fill.position.set(day ? 12 : -10, 15, -24)
+    if (!day && venue === 'harbour') {
+      this.fill.color.setHex(0xffbe85)
+      this.fill.position.set(-6, 7, -28)
+      this.fill.intensity = 1.06
+      this.hemi.groundColor.setHex(0xc2b7b2)
+    }
     this.scene.fog.color.setHex(day ? 0xc9e2f3 : 0x9bb2cb)
     this.scene.fog.density = day ? 0.0022 : 0.003
   }
@@ -231,6 +237,7 @@ export class World {
     return p
   }
   prepare(m, recordedBowler) {
+    this.ground.updateWear(m)
     const { battingTeam: bat, fieldTeam: field, bowler } = current(m)
     this.striker = this.player(0, 'batter', bat, m.i.striker, 'high', stance(m))
     this.partner = this.player(1, 'batter', bat, m.i.partner, 'low', bats(m.i.team, m.i.partner))

@@ -162,6 +162,7 @@ async function launch(game) {
   if (updating) return
   updating = true
   m = game
+  m.c = { ...defaults, ...m.c }
   show('loading')
   menu.innerHTML = `<div class="end">${logo}<h2>Taking the field</h2><p>${teams[m.c.home].city} vs ${teams[m.c.away].city}</p></div>`
   await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))

@@ -457,7 +457,8 @@ export function createGround(scene, { day = false, venue = 'crescent', pitch = '
     boards = new Batch(),
     rng = randomSource(620)
   const clouds = sky(group, day, heritage, harbour)
-  group.add(turf(day, pitch, heritage))
+  const field = turf(day, pitch, heritage)
+  group.add(field)
   perimeter(solid, boards, heritage, harbour)
   const people = new Spectators()
   let wave
@@ -473,6 +474,7 @@ export function createGround(scene, { day = false, venue = 'crescent', pitch = '
   const ends = wickets(group)
   scene.add(group)
   return {
+    updateWear: field.updateWear,
     update(clock, elapsedSinceBreakSeconds) {
       clouds.offset.x = clock * (day ? 0.00019 : 0.000065)
       flash?.(clock)

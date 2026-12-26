@@ -48,7 +48,11 @@ export function loadClip(m, clip) {
   for (const [count, time] of calls || []) r = r.callRuns(count, time)
   // Use the recorded decision when reaching the target ended play early.
   r.wicket = b.wicket
-  const lineup = { ...m, i: { ...i, striker: b.id, partner } }
+  const lineup = {
+    ...m,
+    first: m.first === i ? null : m.first,
+    i: { ...i, log: i.log.slice(0, index), balls: b.ball, striker: b.id, partner },
+  }
   const angle = r.stumping ? 'side' : b.wicket === 'Bowled' ? 'crease' : index % 2 ? 'side' : 'end'
   return {
     lineup,

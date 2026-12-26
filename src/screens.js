@@ -178,7 +178,7 @@ export function standings(m) {
 
 function pitchMap(i) {
   const dots = i.log
-    .filter((b) => b.pitch)
+    .filter((b) => b.pitch && !b.fullToss)
     .map((b) => {
       const x = 100 + b.pitch.x * 24,
         y = 29 + b.pitch.z * 18

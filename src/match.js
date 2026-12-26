@@ -72,7 +72,7 @@ export const defaults = {
   difficulty: 'club',
   first: 'bat',
 }
-export const targetFor = (c) => ({ club: 8, pro: 11, elite: 14 })[c.difficulty] * c.overs + 1
+export const targetFor = (c) => ({ club: 8, pro: 10, elite: 12 })[c.difficulty] * c.overs + 1
 
 function inning(team, target = 0) {
   return {
@@ -129,6 +129,7 @@ export function record(m, r) {
     hand: stance(m),
     advance: !!r.advance,
     pitch: r.pitch,
+    fullToss: r.fullToss,
     speed: r.deliverySpeed,
     label: r.deliveryLabel,
     length: r.deliveryLength,
@@ -227,6 +228,7 @@ export function career(m, old = {}) {
 export function adjudicate(m, d, r) {
   r.advance = d.advance
   r.pitch = d.bounce
+  r.fullToss = (r.hit || r.pad) && d.bounceTime > d.contactTime + (r.padTime || 0)
   r.deliverySpeed = Math.round(d.speed)
   r.deliveryLabel = d.label
   r.deliveryLength = d.length

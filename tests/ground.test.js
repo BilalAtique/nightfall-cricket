@@ -141,6 +141,8 @@ test('all three venues fit the mobile budget and all three pitch surfaces differ
     const { grassDetail, playingStrip } = shader.uniforms
     owned.add(grassDetail.value)
     owned.add(playingStrip.value)
+    owned.add(shader.uniforms.wearMask.value)
+    ground.updateWear({ i: { balls: 1, log: [{ ball: 0, pitch: { x: 0.4, z: 4 } }] } })
     const { width, pixels } = playingStrip.value.image
     let sum = 0
     for (let y = 250; y < 2250; y += 10) for (let x = 260; x < 510; x += 5) sum += pixels[(x + y * width) * 4]
@@ -190,4 +192,21 @@ test('bowled contact selects the struck post while a return takes only the bails
   for (const post of other.children.slice(0, 3)) assert.ok(post.position.y > 0.35)
   ends.update(0, 0.15)
   assert.deepEqual(snapshot(other), mid)
+})
+
+import { wearHistory } from '../src/groundArt.js'
+test('wear follows the ball, changes ends, skips full tosses and reappears on rewind', () => {
+  const i = {
+    balls: 5,
+    log: [
+      { ball: 3, pitch: { x: 0.28, z: 6.55 } },
+      { ball: 4, pitch: { x: 0.6, z: 8 }, fullToss: true },
+    ],
+  }
+  const original = wearHistory({ i })
+  assert.equal(original.length, 5)
+  assert.deepEqual(original[0], [0.28, 6.55, 0])
+  assert.deepEqual(wearHistory({ i: { ...i, balls: 6 } })[0], [-0.28, -6.55, 0])
+  assert.deepEqual(wearHistory({ first: i, i: { balls: 0, log: [] } }), original)
+  assert.deepEqual(wearHistory({ i }), original)
 })
