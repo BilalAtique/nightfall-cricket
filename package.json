@@ -1,0 +1,26 @@
+{
+  "name": "nightfall-cricket",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "apk": "npm run build && bash tools/android.sh",
+    "check": "node --test tests/sim.test.js tests/match.test.js && node --test tests/players.test.js",
+    "lint": "eslint src tests tools eslint.config.js",
+    "playthrough": "npm run build && node tools/playthrough.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "6.0.0",
+    "@fontsource/anton": "6.0.0",
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "esbuild": "0.28.2",
+    "eslint": "9.39.5",
+    "globals": "16.5.0",
+    "playwright-core": "1.66.1",
+    "prettier": "3.6.2"
+  }
+}
