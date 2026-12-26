@@ -82,19 +82,11 @@ export function records(r = {}) {
   ]
   return `<h2>Records</h2><div class="stats">${data.map(([k, v]) => `<div><label>${k}</label><b>${typeof v === 'number' ? v.toLocaleString('en-US') : v || 0}</b></div>`).join('')}</div><p>Completed matches and run chases on this device.</p>${btn('close', 'Done', null, 'primary')}`
 }
-export function score(m, completed = false) {
-  const { i, c } = m,
-    {
-      left,
-      need,
-      battingTeam: t,
-      practice,
-      batting,
-      bowler,
-      fieldTeam: f,
-      striker: s,
-      partner: p,
-    } = current(m)
+export function score(m, completed = false, pair) {
+  const { i, c } = m
+  const state = current(m)
+  const { left, need, battingTeam: t, practice, batting, bowler, fieldTeam: f } = state
+  const { striker: s, partner: p } = pair ?? state
   const last = completed ? i.log.at(-1) : null
   const marks = i.log
     .filter((x) => Math.floor(x.ball / 6) === Math.floor((last?.ball ?? i.balls) / 6))

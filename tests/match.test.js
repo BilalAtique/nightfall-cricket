@@ -120,3 +120,15 @@ test('the previous over stays on the result only, then new marks start empty', (
   score(m, 1)
   assert.equal((marks(false).match(/<i /g) || []).length, 1)
 })
+
+test('the replay names the pair who faced the ball until the next batter takes strike', () => {
+  const m = start({ home: 0, away: 1, first: 'bat', mode: 'match' })
+  const pair = current(m)
+  score(m, 1)
+  assert.match(scoreboard(m, true, pair), /Azad\* <b>1 \(1\)/)
+  assert.match(scoreboard(m), /Raza\* <b>0 \(0\)/)
+  const next = current(m)
+  score(m, 0, { wicket: 'Bowled' })
+  assert.match(scoreboard(m, true, next), /Raza\* <b>0 \(1\)/)
+  assert.match(scoreboard(m), /Zain\*/)
+})

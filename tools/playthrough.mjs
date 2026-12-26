@@ -29,7 +29,10 @@ async function innings(batting) {
     if ((await button('switch').isVisible()) || (await button('standings').isVisible())) return
     await button('ready').waitFor()
     if (!n) await snap(batting ? 'striker' : 'bowler')
+    const facing = () => page.locator('.score .sub span').first().innerText()
+    const striker = (await facing()).split('*')[0]
     await tap('ready')
+    if (batting && !n) await page.keyboard.press('ArrowRight')
     // Use only the moving marker and visible controls to time each input.
     await page.evaluate(
       (bat) =>
@@ -58,6 +61,7 @@ async function innings(batting) {
     if (batting && !n) {
       await snap('umpire')
       await tap('batCam')
+      assert.equal((await facing()).split('*')[0], striker)
       const position = () => page.locator('#decision small').innerText()
       const atBat = await position()
       assert.match(atBat, /bat contact|ball at crease/i)
@@ -131,6 +135,11 @@ async function innings(batting) {
       await tap('resume')
       await button('ready').waitFor()
       assert.equal(await page.locator('.score strong').innerText(), score)
+      assert.equal((await storage('save')).tactics.aim, 0.25)
+      assert.equal(
+        await page.locator('#arrow').getAttribute('transform'),
+        'rotate(' + 45 / Math.PI + ' 100 112)',
+      )
     } else {
       await tap('next')
     }

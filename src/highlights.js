@@ -1,5 +1,5 @@
 import { makeDelivery, resolveShot, SIM_VERSION, stepOut } from './sim.js'
-import { teams } from './match.js'
+import { adjudicate, teams } from './match.js'
 import { ib, btn, logo } from './art.js'
 
 // Save delivery inputs, never frames or a second copy of the match log.
@@ -47,13 +47,15 @@ export function loadClip(m, clip) {
   Object.assign(d, { freeHit, noBall })
   let r = resolveShot({ ...shot, delivery: d, fielders: field, simVersion: b.film.simVersion ?? 1 })
   for (const [count, time] of calls || []) r = r.callRuns(count, time)
-  // Use the recorded decision when reaching the target ended play early.
-  r.wicket = b.wicket
   const lineup = {
     ...m,
     first: m.first === i ? null : m.first,
-    i: { ...i, log: i.log.slice(0, index), balls: b.ball, striker: b.id, partner },
+    i: { ...i, log: i.log.slice(0, index), runs: clip.runs - b.runs, balls: b.ball, striker: b.id, partner },
   }
+  // Apply the same target and no-ball rules to the final run call as
+  // live play. Otherwise the runners can turn back after a winning single.
+  adjudicate(lineup, d, r)
+  r.wicket = b.wicket
   const angle = r.stumping ? 'side' : b.wicket === 'Bowled' ? 'crease' : index % 2 ? 'side' : 'end'
   return {
     lineup,

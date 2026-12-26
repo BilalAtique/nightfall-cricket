@@ -462,7 +462,12 @@ function finish() {
     g.angle = null
     scene.reset()
   } else {
-    const before = current(m).striker.runs
+    // Keep the pair on camera through the replay. record() may change
+    // ends or replace a dismissed player before the next ball starts.
+    const { striker, partner } = current(m)
+    g.pair = { striker, partner }
+    const before = striker.runs
+    if (g.batting) m.tactics.aim = g.aim
     const film = m.c.mode !== 'nets' ? capture(g, m.i) : null
     record(m, r)
     if (film && (r.wicket || r.boundary || film.close || m.state !== 'live')) m.i.log.at(-1).film = film
@@ -490,7 +495,7 @@ function finish() {
   $('action').hidden = true
   $('feedback').hidden = false
   $('feedback').innerHTML = feedback(g, m)
-  play.querySelector('.hud').outerHTML = ui.score(m, true)
+  play.querySelector('.hud').outerHTML = ui.score(m, true, g.pair)
   $('delivery').textContent = Math.round(g.d.speed) + ' km/h / ' + g.d.label
 }
 function replay(mode = 'full') {
