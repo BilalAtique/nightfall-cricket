@@ -283,6 +283,44 @@ test('the top hand follows the forearm as the drive turns over', () => {
   }
 })
 
+test('the face follows the timed shot and lets the ball separate on both sides of impact', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    player.root.scale.set(hand * 1.039, 1.039, 1.039)
+    const bat = player.batTip.parent
+    for (const [type, length, line, aim, timing] of [
+      ['drive', 8.55, 0.36, -0.32, -0.054],
+      ['drive', 5.5, -0.63, 0.5, 0.048],
+      ['defend', 5.5, -0.47, -0.82, 0],
+    ]) {
+      const d = makeDelivery({ seed: 19, hand, style: 'pace', speed: 140, length, line: line * hand })
+      const shot = { timing, type, aim: hand * aim }
+      const r = resolveShot({ delivery: d, ...shot })
+      assert.ok(r.hit && !r.edge)
+      const g = { d, shot, r }
+      const impact = sample(player, g, 0)
+      const face = new Vector3(0, 0, -1).applyQuaternion(bat.quaternion)
+      assert.ok(face.x * hand * r.aim > 0, 'the blade turned against the exit direction')
+      const contact = bat.worldToLocal(new Vector3().copy(d.contact))
+      assert.ok(Math.abs((-contact.z - 0.017) * player.root.scale.z - 0.036) < 1e-7)
+      assert.ok(impact.distanceTo(sample(player, { d, shot, pending: r }, 0)) < 1e-7)
+      for (let ms = -10; ms <= 35; ms++) {
+        if (!ms) continue
+        const u = ms / 1000
+        sample(player, g, u)
+        const ball = bat.worldToLocal(new Vector3().copy(u < 0 ? d.at(d.contactTime + u) : r.at(u)))
+        // Distance to the blade's front and sides, including a ball moving off the toe.
+        const gap = Math.hypot(
+          Math.max(0, Math.abs(ball.x) - 0.054),
+          Math.max(0, -ball.y - 0.736),
+          Math.max(0, -ball.z - 0.017),
+        )
+        assert.ok(gap * player.root.scale.z >= 0.036, type + ' overtook the ball at ' + ms + ' ms')
+      }
+    }
+  }
+})
+
 test('a forward block takes pace off the blade before contact', () => {
   const player = createPlayer({ role: 'batter' })
   const d = makeDelivery({ seed: 7 })

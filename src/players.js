@@ -375,26 +375,37 @@ function batting(rig, t, opts) {
   // Bring the handle through in front of the pad on a drive or block.
   // On the very lowest balls limit the lateral tilt too, so the outside
   // edge of the rounded toe can clear the turf.
+  const vertical = cross ? 0 : 1 - ramp(y, 0.8, 1.05)
   let straight = 0
-  if (!cross) {
-    straight = (1 - ramp(y, 0.82, 1.05)) * ramp(x, -0.118, 0.135) * (1 - ramp(x, 0.82, 1.18))
+  if (vertical) {
+    straight = vertical * ramp(x, -0.118, 0.135) * (1 - ramp(x, 0.82, 1.18))
     const forward = v(
       -0.215 + 0.6 * (x - 0.32),
       -0.97,
       block ? 0.065 : loft ? -0.066 + 0.052 * low : 0.02,
     ).normalize()
     strike.lerp(forward, straight).normalize()
-    if (low) {
-      const limit = 0.31 + 0.25 * ramp(y, 0.036, 0.074)
-      const wide = clamp(strike.x, -limit, limit)
-      strike.lerp(v(wide, -Math.sqrt(1 - wide * wide), forward.z), low).normalize()
-    }
+    const limit = 0.31 + 0.25 * ramp(y, 0.036, 0.074)
+    const wide = clamp(strike.x, -limit, limit)
+    strike.lerp(v(wide, -Math.sqrt(1 - wide * wide), forward.z), vertical).normalize()
   }
   const across = Math.sin(aim)
+  // Steer the shaft and face as a pair around the vertical. Keep some
+  // reach in reserve for the widest lines, especially on a shorter player.
+  const align = opts.deflection == null ? 0 : vertical
+  let faceTurn = 0
+  if (align) {
+    const yaw = align * opts.deflection * (0.5 + 0.5 * straight) * (1 - ramp(x, 1.02, 1.175))
+    const sin = Math.sin(yaw),
+      cos = Math.cos(yaw)
+    const normalX = (sin * -strike.y) / Math.hypot(strike.y, strike.z)
+    strike.set(strike.x * cos - strike.z * sin, strike.y, strike.z * cos + strike.x * sin)
+    faceTurn = Math.asin(clamp(normalX / Math.hypot(strike.y, strike.z), -1, 1))
+  }
   const pitch = Math.atan2(-strike.z, -strike.y)
   const bank = Math.asin(strike.x)
   const roll = clamp(Math.atan2(Math.sin(pitch) * strike.x, Math.cos(pitch)), -1.52, 1.52)
-  const face = roll - (block ? 0.018 : 0.232 * across)
+  const face = (roll - (block ? 0.018 : 0.232 * across)) * (1 - align) - faceTurn
   // Contact is the centre of the ball. Place the flat willow face, 17 mm
   // in front of the bat axis, tangent to the ball at the hitting instant.
   const edge = v(1, 0, 0).addScaledVector(strike, -strike.x).normalize()
@@ -426,8 +437,9 @@ function batting(rig, t, opts) {
               1.593 + (loft ? 0.177 : 0) - 0.133 * low,
               -0.636 - 0.109 * Math.cos(aim),
             )
+  // Give with the ball after a defensive contact.
   const through = block
-    ? v(hands.x, hands.y + 0.01, hands.z - 0.035)
+    ? v(hands.x, hands.y + 0.003, hands.z + 0.024)
     : sweep
       ? v(-0.262 + shift * 0.52, 0.656 + 0.16 * Number(loft), -0.746)
       : pull

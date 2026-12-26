@@ -67,14 +67,35 @@ export function battingPose(g, u, scale, clock) {
     return { z, action: 'guard', t: 0, opts: { ready: t } }
   }
   const swung = shot?.timing != null
-  const delay = swung && !(r || g.pending)?.hit ? Math.max(-0.126, Math.min(0.145, shot.timing)) : 0
+  const result = r || g.pending
+  const delay = swung && !result?.hit ? Math.max(-0.126, Math.min(0.145, shot.timing)) : 0
   const cue = swung ? Math.max(start, Math.min(-0.001, shot.timing - 0.145)) : Infinity
-  const finish = (time) => clamp(0.45 + (time - delay) / 0.63)
+  // Estimate the horizontal face normal from the change in ball velocity.
+  // Both speeds are in km/h. An edge glances away from the face.
+  let deflection
+  if (result?.hit && !result.edge && result.speed && (shot?.type === 'drive' || shot?.type === 'defend')) {
+    const lateral = hand * result.speed * Math.sin(result.aim)
+    const forward = d.arrivalSpeed + result.speed * Math.cos(result.aim)
+    deflection = Math.max(-0.58, Math.min(0.58, Math.atan2(lateral, forward)))
+  }
+  const finish = (time) => {
+    let elapsed = time - delay
+    if (deflection != null && elapsed < 0.155) {
+      // Let the ball clear the bat on a checked stroke. Compare its pace
+      // along the swing with the rig's exit speed at the lower blade (m/s).
+      const pace = (result.speed / 3.6) * Math.cos(hand * result.aim - deflection * 0.55)
+      const blade = (shot.type === 'defend' ? 5 : 27) * scale.z
+      const rate = Math.max(0.22, clamp(pace / blade))
+      elapsed *= rate + (1 - rate) * smooth((elapsed - 0.035) / 0.12)
+    }
+    return clamp(0.45 + elapsed / 0.63)
+  }
   // A late tap leaves less than the normal 145 ms to reach the ball.
   // A block already has a short pickup. A miss can finish after the ball.
   const hurry = swung && !delay && shot.type !== 'defend' ? smooth((shot.timing - 0.016) / 0.074) : 0
   const opts = {
     ...shot,
+    deflection,
     hurry,
     aim: hand * (shot?.aim ?? 0),
     contact: { x: (d.contact.x - guard) / scale.x, y: d.contact.y / scale.y, z: -0.65 / scale.z },
