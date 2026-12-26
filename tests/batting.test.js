@@ -212,3 +212,26 @@ test('both gloves keep their purchase from the common pickup to impact', () => {
     }
   }
 })
+
+test('a forward block takes pace off the blade before contact', () => {
+  const player = createPlayer({ role: 'batter' })
+  const d = makeDelivery({ seed: 7 })
+  d.contact = { x: 0, y: 0.23, z: 8.65 }
+  const speed = (type) => {
+    const g = { d, shot: { timing: 0, type }, r: { hit: true } }
+    let last = sample(player, g, -0.145)
+    let peak = 0,
+      contact = 0
+    for (let ms = -144; ms <= 0; ms++) {
+      const tip = sample(player, g, ms / 1000)
+      contact = tip.distanceTo(last) * 1000
+      peak = Math.max(peak, contact)
+      last = tip
+    }
+    return { peak, contact }
+  }
+  const block = speed('defend'),
+    drive = speed('drive')
+  assert.ok(block.peak < drive.peak * 0.8, 'block winds up like a drive')
+  assert.ok(block.contact < block.peak * 0.6, 'bat should slow into the block')
+})

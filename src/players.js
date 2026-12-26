@@ -338,14 +338,16 @@ function batting(rig, t, opts) {
     0.338 + 0.362 * low,
     kneel,
   )
-  // Bring the handle through in front of the pad on a drive.
+  // Bring the handle through in front of the pad on a drive or block.
   // Preserve the existing flatter path for a ball outside the normal reach.
   const straight =
-    type === 'drive'
+    type === 'drive' || block
       ? ramp(y, 0.06, 0.315) * (1 - ramp(y, 0.82, 1.05)) * ramp(x, -0.118, 0.135) * (1 - ramp(x, 0.82, 1.18))
       : 0
   if (straight)
-    strike.lerp(v(-0.215 + 0.6 * (x - 0.32), -0.97, loft ? -0.066 : 0.02).normalize(), straight).normalize()
+    strike
+      .lerp(v(-0.215 + 0.6 * (x - 0.32), -0.97, block ? 0.065 : loft ? -0.066 : 0.02).normalize(), straight)
+      .normalize()
   const across = Math.sin(aim)
   const pitch = Math.atan2(-strike.z, -strike.y)
   const bank = Math.asin(strike.x)
@@ -383,17 +385,24 @@ function batting(rig, t, opts) {
         : cut
           ? v(0.221 + shift * 0.7, 1.112 + 0.134 * high, -0.729)
           : v(0.16 + shift * 0.62 + 0.171 * across, 1.173 + 0.168 * high - 0.149 * low, -0.757)
+  // A forward block moves the hands toward the ball earlier and arrests
+  // the swing close to the pad. An attacking shot keeps its longer arc.
   const grip = curve(t, [
     [0, 0.432, 0.914, 0.114],
     [0.16, 0.447, 1.004, 0.165],
     [0.166, 0.448, 1.008, 0.168],
-    [0.259, 0.55 + shift * 0.19, (block ? 0.942 : 1.083) + 0.132 * high, block ? 0.093 : 0.167],
-    [0.357, 0.547 + shift * 0.41, 1.039 + 0.16 * high - 0.159 * kneel, 0.044 + 0.074 * back - 0.2 * straight],
+    [0.259, 0.55 + shift * 0.19, (block ? 0.942 : 1.083) + 0.132 * high, block ? -0.028 : 0.167],
+    [
+      0.357,
+      0.547 + shift * 0.41,
+      block ? mix(1.01, hands.y, 0.57) : 1.039 + 0.16 * high - 0.159 * kneel,
+      block ? mix(-0.028, hands.z, 0.6) : 0.044 + 0.074 * back - 0.2 * straight,
+    ],
     [
       0.402,
-      mix(hands.x, 0.482, 0.404) + 0.115 + 0.073 * (1 - ramp(x, -0.022, 0.26)),
+      mix(hands.x, 0.482, 0.404) + (block ? 0.03 : 0.115) + 0.073 * (1 - ramp(x, -0.022, 0.26)),
       mix(hands.y, 1.045 + 0.182 * high - 0.203 * kneel, 0.373),
-      mix(hands.z, 0.11, 0.311),
+      mix(hands.z, 0.11, block ? 0.112 : 0.311),
     ],
     [0.45, hands.x, hands.y, hands.z],
     [0.542, through.x, through.y, through.z],
@@ -407,8 +416,13 @@ function batting(rig, t, opts) {
     [0.16, -1.914, 0.221, -0.22],
     [0.166, -1.94, 0.22, -0.228],
     [0.251, block ? -1.417 : backFoot ? -2.174 : -2.537, 0.222 + 0.114 * back, -0.405],
-    [0.325, block ? -1.19 : -2.105, 0.27 + 0.13 * back, -0.217],
-    [0.386, -0.934 + 0.338 * high, 0.334 + 0.653 * high + 0.412 * kneel, face * 0.398],
+    [0.325, block ? -0.78 : -2.105, 0.27 + 0.13 * back, -0.217],
+    [
+      0.386,
+      block ? mix(-0.4, pitch, 0.25) : -0.934 + 0.338 * high,
+      block ? mix(0.196, bank, 0.6) : 0.334 + 0.653 * high + 0.412 * kneel,
+      face * 0.398,
+    ],
     [0.45, pitch, bank, face],
     [
       0.526,
