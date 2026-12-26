@@ -182,13 +182,15 @@ test('a straight drive presents a vertical blade and extends the front arm beyon
   }
 })
 
-test('both gloves keep their purchase from the common pickup to impact', () => {
+test('both gloves keep their purchase from pickup through the finish', () => {
   const player = createPlayer({ role: 'batter' })
   const bat = player.batTip.parent
   const gloves = player.root.children.filter((node) => node.name === 'hand')
   for (const [type, x, y, aim, loft] of [
     ['drive', 0.32, 0.45, 0, false],
     ['drive', 0.36, 0.38, 0.14, true],
+    ['drive', 0.24, 0.079, -0.28, false],
+    ['pull', 0.21, 1.04, -1.27, false],
     ['defend', 0.31, 0.23, 0, false],
     ['sweep', 0.31, 0.51, -1.34, false],
     ['cut', 0.75, 1.02, 1.3, false],
@@ -197,7 +199,7 @@ test('both gloves keep their purchase from the common pickup to impact', () => {
     // A fixed distance between hand centres alone misses two fists
     // turning in opposite directions. Measure each in handle coordinates.
     const bounds = gloves.map(() => [Infinity, -Infinity])
-    for (let i = 0; i <= 90; i++) {
+    for (let i = 0; i <= 200; i++) {
       player.pose('shot', i / 200, { type, contact: { x, y, z: -0.65 }, aim, loft })
       const inverse = bat.quaternion.clone().invert()
       gloves.forEach((glove, j) => {
@@ -209,6 +211,24 @@ test('both gloves keep their purchase from the common pickup to impact', () => {
     }
     for (const [min, max] of bounds) {
       assert.ok(max - min < Math.PI / 7.5, type + ' glove rotated over 24 degrees against the handle')
+    }
+  }
+})
+
+test('the top hand follows the forearm as the drive turns over', () => {
+  const player = createPlayer({ role: 'batter' })
+  const arm = player.root.getObjectByName('forearm')
+  const hand = player.root.getObjectByName('hand')
+  // From the wrist mount to the middle knuckles in the top glove's frame.
+  const palm = new Vector3(0.06, -0.024, 0.005)
+  for (const loft of [false, true]) {
+    const contact = { x: loft ? 0.36 : 0.32, y: loft ? 0.38 : 0.45, z: -0.65 }
+    for (let i = 90; i <= 200; i++) {
+      player.pose('shot', i / 200, { type: 'drive', contact, aim: loft ? 0.14 : 0, loft })
+      const axis = new Vector3(0, 1, 0)
+        .applyQuaternion(arm.quaternion)
+        .applyQuaternion(hand.quaternion.clone().invert())
+      assert.ok(axis.angleTo(palm) < Math.PI / 3, 'top wrist folds past 60 degrees at phase ' + i / 200)
     }
   }
 })

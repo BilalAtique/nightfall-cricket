@@ -474,7 +474,6 @@ function batting(rig, t, opts) {
   // the top arm straightens and the bottom wrist folds under the handle.
   const gather = loaded * (1 - ramp(t, 0.23, 0.374))
   grip.z -= 0.062 * gather
-  const direction = bladeDirection(motion.x, motion.y)
   // Keep the rear elbow tucked through the shared pickup. Open it only
   // as the chosen shot starts to pull the handle away from the ribs.
   const unfold = ramp(t, 0.16, 0.259)
@@ -514,24 +513,61 @@ function batting(rig, t, opts) {
       (backFoot ? 1.96 : 1.31) * ramp(t, 0.164, 0.33) * (1 - ramp(t, 0.356, 0.45)),
   ]
   motion.z += load * 0.19 + 1.82 * wristTurn - (cross ? 0.72 : 0.176) * leadOut
-  // A soft lower hand allows the blade to turn over only after impact.
-  const release = block ? 0 : ramp(t, 0.454, 0.542)
-  const finishRoll = ramp(t, 0.539, 0.725)
   const twist = [
-    0.05 * load -
-      (cross ? 0.18 : 0.09) * hit -
-      (cross ? 0.22 : 0.45) * release -
-      (sweep ? 0.65 : pull ? 0.44 : 0) * finishRoll,
-    -0.05 * load +
-      (block ? 0.03 : cross ? 0.18 : 0.17) * hit +
-      (cross ? 0.81 : 0.9) * release +
-      (loft && !cross ? 0.74 : 0) * finishRoll,
+    0.05 * load - (cross ? 0.18 : 0.09) * hit,
+    -0.05 * load + (block ? 0.03 : cross ? 0.18 : 0.17) * hit,
   ]
   if (straight) {
     elbows[0] +=
       straight * (0.11 + 0.55 * ramp(y, 0.4, 0.82)) * ramp(t, 0.356, 0.45) * (1 - ramp(t, 0.49, 0.57))
     elbows[1] -= straight * 0.44 * ramp(t, 0.4, 0.47) * (1 - ramp(t, 0.482, 0.565))
   }
+  // After contact roll the whole bat between the elbows. Turning the gloves
+  // independently pulls the thumbs apart and folds the leading wrist.
+  if (!cross && !block && t > 0.45) {
+    // Reach through the ball before bringing the handle up past the face.
+    // A lofted finish needs more room outside the grille.
+    const extend = ramp(t, 0.45, 0.542)
+    const rollOver = ramp(t, 0.567, 0.775)
+    grip.x -= 0.21 * ramp(t, 0.473, 0.64)
+    if (loft) {
+      grip.x += 0.093 * rollOver
+      grip.z -= 0.045 * rollOver
+    }
+    grip.y -= 0.162 * rollOver + 0.04 * extend - 0.078 * ramp(t, 0.51, 0.57) + 0.048 * ramp(t, 0.57, 0.64)
+    grip.z -= 0.128 * ramp(t, 0.45, 0.512) - 0.155 * ramp(t, 0.51, 0.64) + 0.135 * ramp(t, 0.64, 0.756)
+    motion.x -= 0.47 * extend
+    motion.y += 0.61 * extend
+    motion.z += 0.59 * extend + 1.62 * rollOver
+    elbows[0] += 2.395 * extend
+    elbows[1] -= 1.135 * ramp(t, 0.45, 0.516) - 0.96 * leadOut
+    twist[0] += 0.07 * rollOver
+    twist[1] -= 0.07 * rollOver
+  } else if (cross && t > 0.45) {
+    // The hands travel across the chest. Delay the turnover until the
+    // leading elbow has cleared the lower glove.
+    const extend = ramp(t, 0.45, 0.55)
+    const rollOver = ramp(t, 0.575, 0.691)
+    const settle = ramp(t, 0.665, 0.76)
+    grip.x += 0.145 * ramp(t, 0.45, 0.51) - 0.35 * ramp(t, 0.51, 0.66)
+    grip.y += 0.21 * ramp(t, 0.45, 0.57) - 0.15 * settle + 0.08 * ramp(t, 0.755, 1)
+    grip.z -= 0.24 * ramp(t, 0.51, 0.576) * (1 - ramp(t, 0.576, 0.67))
+    motion.y += 0.618 * ramp(t, 0.45, 0.61)
+    motion.x -= 0.5 * ramp(t, 0.5, 0.57) * (1 - ramp(t, 0.66, 0.755) + ramp(t, 0.755, 1))
+    motion.z += 0.33 * extend + 2 * rollOver
+    elbows[0] += 1.26 * extend + 1.2 * ramp(t, 0.57, 0.66) - 0.95 * settle
+    elbows[1] += 0.75 * ramp(t, 0.51, 0.74) - ramp(t, 0.45, 0.51)
+    if (sweep) {
+      // Keep the toe below the forearm while the back knee is down.
+      motion.x -= 0.425 * ramp(t, 0.53, 0.607) * (1 - ramp(t, 0.607, 0.68))
+      elbows[1] -= 0.54 * ramp(t, 0.61, 0.69)
+    } else {
+      elbows[0] -= 0.31 * ramp(t, 0.59, 0.675) * (1 - ramp(t, 0.69, 0.79))
+    }
+    twist[0] += 0.22 * rollOver
+    twist[1] -= 0.1 * rollOver
+  }
+  const direction = bladeDirection(motion.x, motion.y)
   hold(rig, grip, direction, motion.z, elbows, reach, twist)
   const lead = backFoot ? ramp(t, 0.232, 0.408) : stride
   const frontX = backFoot
