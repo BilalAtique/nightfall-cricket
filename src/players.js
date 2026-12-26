@@ -126,9 +126,10 @@ function curve(t, keys) {
   )
 }
 
-function hold(rig, grip, blade, faceAngle = 0, elbows) {
+function hold(rig, grip, blade, faceAngle = 0, elbows, transfer = 0) {
   const bat = rig.bat
   blade.normalize()
+  const target = transfer ? v().copy(grip) : null
   // Keep both the handle and the willow outside the helmet as the wrists
   // roll over. This matters most for a pull finishing over the left shoulder.
   const away = v().subVectors(grip, rig.head.position)
@@ -145,10 +146,19 @@ function hold(rig, grip, blade, faceAngle = 0, elbows) {
     const reach = v().subVectors(grip, centre)
     if (reach.lengthSq() > 0.683 ** 2) grip.copy(reach.setLength(0.683)).add(centre)
   }
+  if (target) {
+    // Lean a few centimetres over an awkward line instead of stretching
+    // the elbows or moving the contact point off the ball. Solve legs last.
+    const lean = target.sub(grip).clampLength(0, 0.054).multiplyScalar(transfer)
+    rig.torso.position.add(lean)
+    rig.head.position.add(lean)
+    grip.add(lean)
+  }
   grip.y = Math.max(grip.y, 0.006 - 0.735 * blade.y)
   bat.position.copy(grip)
   const up = v().copy(blade).negate()
-  frame(bat, up, v().crossVectors(v(Math.cos(faceAngle), 0, Math.sin(faceAngle)), up))
+  frame(bat, up, v().crossVectors(v(1, 0, 0), up))
+  bat.rotateY(faceAngle)
   for (let i = 0; i < 2; i++) {
     const wrist = v()
       .copy(grip)
@@ -158,158 +168,256 @@ function hold(rig, grip, blade, faceAngle = 0, elbows) {
   }
 }
 
-function batting(rig, t, opts, breath) {
-  const { type = 'drive', loft = false, contact } = opts
+function bladeDirection(pitch, bank) {
+  return v(Math.sin(bank), -Math.cos(pitch) * Math.cos(bank), -Math.sin(pitch) * Math.cos(bank))
+}
+
+// A fixed toe in guard keeps the blade planted as the chest rises. The
+// trigger movement rocks onto the back shoe without changing the footmarks.
+function guardTargets(ready = 0, breath = 0) {
+  const lift = smooth(ready)
+  const torso = [
+    -0.041 + 0.016 * lift,
+    0.826 + 0.015 * lift + 0.006 * breath,
+    -0.033 + 0.042 * lift,
+    -1.298 - 0.052 * lift,
+    -0.433 + 0.038 * lift,
+    0.126 - 0.047 * lift,
+    -0.091 - 0.022 * lift,
+    -0.135 + 0.018 * lift - 0.014 * breath,
+    0.038,
+  ]
+  const pitch = mix(-0.334, -1.192, lift)
+  const bank = mix(0.051, 0.273, lift)
+  const blade = bladeDirection(pitch, bank)
+  const grip = v(0.442, 0.012, 0.218).addScaledVector(blade, -0.73)
+  grip.lerp(v(0.432, 0.914, 0.114), lift)
+  return { torso, grip, blade }
+}
+
+const guardElbows = [2.71, -0.84]
+
+function guard(rig, ready, breath) {
+  const { torso, grip, blade } = guardTargets(ready, breath)
+  body(rig, ...torso)
+  leg(rig, 0, -0.047, 0, -0.246, -0.83)
+  leg(rig, 1, 0.03, 0, 0.224, -1.46)
+  hold(rig, grip, blade, 0, guardElbows)
+}
+
+// The direction from the hands to the toe is represented by two angles.
+// Interpolate the swing and the cross-bat angle independently. A normalized
+// blend of opposite direction vectors can turn a cut into a full bat flip.
+function batting(rig, t, opts) {
+  const { type: requested = 'drive', loft = false, contact } = opts
+  // A rising ball forces the sweeping player to stay up and roll the wrists.
+  const type = requested === 'sweep' && contact?.y > 1.084 ? 'pull' : requested
   const aim = clamp(opts.aim || 0, -2.75, 2.75)
-  const cross = type === 'cut' || type === 'pull' || type === 'sweep'
-  const block = type === 'defend'
+  const cut = type === 'cut',
+    pull = type === 'pull',
+    sweep = type === 'sweep'
+  const backFoot = cut || pull || (contact?.y ?? 0) >= 1.24,
+    cross = cut || pull || sweep,
+    block = type === 'defend'
   const x = clamp(contact?.x ?? 0.32, -0.56, 1.28)
-  const y = clamp(contact?.y ?? 0.45, 0.036, 1.96)
+  const y = clamp(contact?.y ?? 0.45, 0.036, 2.06)
   const z = clamp(contact?.z ?? -0.65, -0.95, -0.33)
   const high = ramp(y, 0.46, 1.26)
-  const low = (1 - ramp(y, 0.06, 0.42)) * (type === 'sweep' ? 1.28 : 1)
+  const low = 1 - ramp(y, 0.06, 0.42)
   const shift = clamp((x - 0.32) * 0.7, -0.32, 0.3 + 0.071 * high)
-  const stride = ramp(t, 0.135, 0.415),
-    hit = ramp(t, 0.29, 0.47),
-    follow = ramp(t, 0.45, 0.71)
-  const turn = block ? 0.12 : 0.98 + (cross ? 0.41 : 0)
-  const back = Math.sin(PI * ramp(t, 0, 0.425))
-  const tap = Math.max(0, -breath) ** 4
+  const loaded = Math.sin(PI * ramp(t, 0, 0.415))
+  const stride = ramp(t, 0.16, 0.405)
+  const transfer = ramp(t, 0.172, 0.424)
+  const hit = ramp(t, 0.253, 0.45)
+  const follow = ramp(t, 0.45, 0.745)
+  const back = backFoot ? ramp(t, 0.16, 0.302) : 0
+  const kneel = sweep ? ramp(t, 0.16, 0.414) * (1 - ramp(y, 0.821, 1.43)) : 0
+  const turn = block ? 0.04 : cut ? 0.54 : sweep ? 0.78 : pull ? 1.08 : 0.904
+  const coil = 0.189 + 0.096 * back
+  const rise = ramp(y, 1.651, 1.904) * hit * (1 - follow)
+  const lean = -0.462 - 0.144 * low + 0.388 * high
+  const depth = backFoot ? -0.032 + 0.104 * high : sweep ? -0.153 : -0.204 + 0.201 * high
   body(
     rig,
-    shift * stride * 0.8 + 0.029 * tap,
-    0.845 +
-      breath * 0.008 -
-      tap * 0.024 +
-      back * 0.023 -
-      (0.04 + 0.135 * low - 0.048 * high) * stride +
-      follow * (block ? 0.014 : 0.054 + 0.081 * low),
-    -0.015 + back * 0.046 - (0.139 - 0.236 * high) * stride,
-    -1.19 - back * 0.185 + hit * (0.38 + 0.23 * high) + follow * (turn - aim * 0.32),
-    -0.33 -
-      back * 0.07 -
-      hit * (0.12 + 0.16 * low - 0.34 * high) +
-      follow * (block ? 0.04 : 0.33 - 0.22 * high),
-    -0.047 + hit * 0.03 + follow * 0.08,
-    -0.15 - Math.atan2(x - 0.32, 1.75) * hit + follow * (block ? 0.05 : 0.13 - aim * 0.69),
-    -0.16 - hit * (0.23 - high * 0.43) + follow * (block ? -0.092 : 0.45 - high * 0.35 + (loft ? 0.2 : 0)),
-    0.075 * (1 - follow),
+    mix(-0.025, shift * 0.83, transfer) + 0.016 * back + 0.034 * rise * ramp(x, 0.5, 0.85),
+    mix(0.841, 0.797 - 0.123 * low + 0.038 * high, transfer) +
+      0.038 * rise +
+      0.023 * loaded +
+      follow * (block ? 0.009 : 0.054 + 0.069 * low) -
+      kneel * (0.205 - 0.098 * low + follow * 0.038),
+    mix(0.009, depth, transfer) - 0.031 * rise + (0.052 + 0.047 * back) * loaded,
+    -1.35 -
+      coil * loaded +
+      hit * (backFoot ? 0.77 : sweep ? 0.823 : 0.439 + 0.18 * high) +
+      follow * (turn - (block ? 0 : aim * 0.213)),
+    mix(-0.395, lean, hit) - 0.042 * loaded + follow * (block ? 0.035 : 0.313 - 0.19 * high) + 0.071 * kneel,
+    0.079 + (backFoot ? -0.119 : sweep ? -0.113 : 0.096) * hit - follow * (block ? 0.025 : 0.158),
+    -0.113 - Math.atan2(x - 0.32, 1.55) * hit + follow * (block ? 0.029 : 0.113 - aim * 0.74),
+    -0.117 -
+      hit * (0.31 - high * 0.46) -
+      0.27 * (1 - high) * hit * (1 - follow) +
+      follow * (block ? -0.067 : 0.463 - high * 0.314 + (loft ? 0.224 : 0)),
+    0.038 * (1 - follow) + 0.072 * kneel,
   )
+  // For short balls the wrists stay inside the line, leaving room to roll
+  // the bat across the body. A yorker is met farther down the blade.
+  const down =
+    mix(block ? 0.981 : sweep ? 0.371 : backFoot ? 0.614 : loft ? 0.817 : 0.924, 0.055, high) +
+    (sweep ? 0.312 : 0.151) * low -
+    0.634 * ramp(y, 1.45, 1.99)
+  const outward = clamp(
+    (x - 0.265 - shift * 0.77) * 1.55 + high * 0.31 + (backFoot ? 0.487 * (1 - ramp(y, 1.07, 1.41)) : 0),
+    -0.74,
+    0.872,
+  )
+  const strike = v(
+    outward,
+    -down,
+    -Math.sqrt(Math.max(block && !backFoot ? 0.025 : 0.106, 1 - down * down - outward * outward)),
+  ).normalize()
+  strike
+    .lerp(
+      v(
+        0.704 + 0.24 * (x - 0.28) - low * (0.17 + 0.16 * (1 - ramp(x, -0.05, 0.38))),
+        -0.321 - 0.35 * low,
+        -0.323,
+      ).normalize(),
+      kneel,
+    )
+    .normalize()
+  const spot = mix(
+    mix(
+      0.56 + 0.15 * low,
+      mix(0.36, 0.584, ramp(x, 0.06, 1)) +
+        0.086 * ramp(y, 1.75, 1.96) -
+        0.093 * ramp(y, 0.95, 1.38) * (1 - ramp(y, 1.555, 1.888)) +
+        0.038 * ramp(y, 1.758, 1.863) * ramp(x, 0.393, 0.82),
+      high,
+    ),
+    0.338 + 0.362 * low,
+    kneel,
+  )
+  const across = Math.sin(aim)
+  const pitch = Math.atan2(-strike.z, -strike.y)
+  const bank = Math.asin(strike.x)
+  const roll = clamp(Math.atan2(Math.sin(pitch) * strike.x, Math.cos(pitch)), -1.52, 1.52)
+  const face = roll - (block ? 0.018 : 0.232 * across)
+  // Contact is the centre of the ball. Place the flat willow face, 17 mm
+  // in front of the bat axis, tangent to the ball at the hitting instant.
+  const edge = v(1, 0, 0).addScaledVector(strike, -strike.x).normalize()
+  const normal = v()
+    .crossVectors(edge, strike)
+    .multiplyScalar(Math.cos(face))
+    .addScaledVector(edge, -Math.sin(face))
+  const hands = v(x, y, z)
+    .addScaledVector(strike, -spot)
+    .addScaledVector(normal, -0.017 - 0.036 / rig.root.scale.z)
+  const finish = block
+    ? v(hands.x + 0.172 * (1 - ramp(x, -0.35, 0.06)), hands.y + 0.015, hands.z - 0.028)
+    : sweep
+      ? v(-0.374 + shift * 0.51, 0.946 + 0.188 * Number(loft), -0.413)
+      : pull
+        ? v(-0.457 + shift * 0.42, 1.361 + 0.18 * Number(loft), -0.383)
+        : cut
+          ? v(0.011 + 0.274 * across, 1.483 + 0.112 * Number(loft), -0.534)
+          : v(
+              -0.208 + 0.263 * across,
+              1.593 + (loft ? 0.177 : 0) - 0.133 * low,
+              -0.439 - 0.115 * Math.cos(aim),
+            )
+  const through = block
+    ? v(hands.x, hands.y + 0.01, hands.z - 0.035)
+    : sweep
+      ? v(-0.262 + shift * 0.52, 0.656 + 0.16 * Number(loft), -0.746)
+      : pull
+        ? v(-0.301 + shift * 0.6, 1.024 + 0.204 * high, -0.637)
+        : cut
+          ? v(0.221 + shift * 0.7, 1.112 + 0.134 * high, -0.729)
+          : v(0.118 + shift * 0.65 + 0.171 * across, 1.173 + 0.168 * high - 0.149 * low, -0.873)
+  const grip = curve(t, [
+    [0, 0.432, 0.914, 0.114],
+    [0.16, 0.447, 1.004, 0.165],
+    [0.166, 0.448, 1.008, 0.168],
+    [0.259, 0.463 + shift * 0.25, (block ? 0.942 : 1.083) + 0.132 * high, block ? 0.093 : 0.224],
+    [0.357, 0.478 + shift * 0.48, 1.039 + 0.16 * high - 0.159 * kneel, 0.044 + 0.074 * back],
+    [
+      0.402,
+      mix(hands.x, 0.482, 0.404) + 0.115 + 0.073 * (1 - ramp(x, -0.022, 0.26)),
+      mix(hands.y, 1.045 + 0.182 * high - 0.203 * kneel, 0.373),
+      mix(hands.z, 0.11, 0.311),
+    ],
+    [0.45, hands.x, hands.y, hands.z],
+    [0.542, through.x, through.y, through.z],
+    [0.731, finish.x, finish.y, finish.z],
+    [1, finish.x + 0.023, finish.y - (block ? 0.024 : 0.096), finish.z + 0.034],
+  ])
+  const finishPitch = block ? pitch : cross ? 3.421 : 3.386
+  const finishBank = block ? bank : sweep ? -1.031 : pull ? -0.927 : cut ? -0.431 : -0.521 + 0.275 * across
+  const motion = curve(t, [
+    [0, -1.192, 0.273, 0],
+    [0.16, -1.914, 0.221, -0.22],
+    [0.166, -1.94, 0.22, -0.228],
+    [0.251, block ? -1.417 : backFoot ? -2.174 : -2.537, 0.14 + 0.18 * back, -0.405],
+    [0.325, block ? -1.19 : -2.105, 0.196 + 0.28 * back, -0.217],
+    [0.386, -0.934 + 0.338 * high, 0.334 + 0.653 * high + 0.412 * kneel, face * 0.398],
+    [0.45, pitch, bank, face],
+    [
+      0.526,
+      block ? pitch : cross ? 1.844 : 1.342,
+      block ? bank : cut ? 0.42 : sweep || pull ? -0.415 : 0.275 * across,
+      block ? face : face * 0.457,
+    ],
+    [0.614, block ? pitch : cross ? 2.68 : 2.442, block ? bank : finishBank * 0.779, block ? face : -0.435],
+    [0.744, finishPitch, finishBank, block ? face : -0.247],
+    [1, block ? pitch : finishPitch + 0.214, finishBank, block ? face : -0.223],
+  ])
+  const direction = bladeDirection(motion.x, motion.y)
+  const top =
+    mix(2.71, block ? 2.423 : backFoot ? 2.626 : sweep ? 2.318 : 2.185, hit) +
+    follow * (block ? 0.066 : cross ? 0.39 : 0.739)
+  const bottom = -0.84 + 0.196 * loaded - 0.372 * hit - follow * (block ? 0.05 : 1.154)
+  const reach = ramp(t, 0.377, 0.45) * (1 - ramp(t, 0.45, 0.522))
+  const elbows = [top, bottom]
+  hold(rig, grip, direction, motion.z, elbows, reach)
+  const lead = backFoot ? ramp(t, 0.232, 0.408) : stride
+  const frontX = backFoot
+    ? shift * 0.5 - (pull ? 0.149 : 0.037)
+    : shift - 0.114 - (block ? 0.074 * (1 - ramp(x, -0.097, 0.11)) : 0)
+  const frontZ = backFoot
+    ? pull
+      ? 0.074
+      : 0.046
+    : -0.291 + 0.124 * high + (block ? 0.048 * (1 - ramp(x, -0.097, 0.11)) : 0)
   leg(
     rig,
     0,
-    shift * stride - 0.047 - 0.086 * stride * (1 - high),
-    0.068 * Math.sin(PI * stride),
-    -0.246 - (0.247 - 0.125 * high) * stride,
-    -0.83 + stride * 0.65,
+    -0.047 + frontX * lead - 0.137 * kneel,
+    (backFoot ? 0.034 : 0.079) * Math.sin(PI * lead),
+    -0.246 + frontZ * lead - 0.061 * kneel,
+    -0.83 + lead * (cut ? 0.23 : 0.648) + 0.104 * kneel,
   )
   leg(
     rig,
     1,
-    0.03 + shift * stride * 0.35,
-    0,
-    0.224,
-    -1.46 + hit * 0.32 + follow * 0.58,
-    -0.31 * follow - 0.13 * hit,
+    0.03 + shift * (backFoot ? back : 0.28 * stride) + (cut ? 0.057 * back : 0),
+    0.066 * Math.sin(PI * back) - 0.021 * kneel,
+    0.224 + 0.133 * back + 0.031 * kneel,
+    -1.46 + 0.272 * hit + (block ? 0.084 : 0.551) * follow + (1.012 - 0.45 * follow) * kneel,
+    -0.146 * hit - (block ? 0.062 : 0.343) * follow - (0.994 - 0.328 * follow) * kneel,
   )
 
-  // The sweet spot moves down the blade for yorkers. On high balls rotate
-  // towards a horizontal bat, with the hands inside the ball.
-  const down =
-    mix(block ? 0.977 : cross ? 0.62 : 0.82, 0.055, high) + 0.18 * low - 0.634 * ramp(y, 1.45, 1.99)
-  const outward = clamp((x - 0.265 - shift * 0.77) * 1.55 + high * 0.31, -0.74, 0.87)
-  const strike = v(
-    outward,
-    -down,
-    -Math.sqrt(Math.max(0.12, 1 - down * down - outward * outward)),
-  ).normalize()
-  const spot = mix(
-    0.56 + 0.15 * Math.min(1, low),
-    mix(0.36, 0.584, ramp(x, 0.06, 1)) + 0.062 * ramp(y, 1.75, 1.96),
-    high,
-  )
-  const hands = v(x, y, z).addScaledVector(strike, -spot)
-  const settle = Math.sin(t * PI * 2) * 0.025
-  const cut = type === 'cut',
-    across = Math.sin(aim)
-  const endX = block ? hands.x + 0.172 * (1 - ramp(x, -0.35, 0.06)) : -0.26 + 0.36 * across + (cut ? 0.28 : 0)
-  const endY = block ? hands.y + 0.012 : 1.53 + (loft ? 0.24 : 0) - 0.21 * low
-  const endZ = block ? hands.z : -0.426 - 0.098 * Math.cos(aim)
-  const grip = curve(t, [
-    [
-      0,
-      0.397 + 0.068 * Math.max(0, -breath) ** 2,
-      0.812 + breath * 0.023 - tap * 0.092,
-      0.039 + breath * 0.044,
-    ],
-    [0.14, 0.44, 0.933, 0.17],
-    [0.297, 0.48 + shift * 0.32, (block ? 0.946 : 1.061) + 0.14 * high, block ? 0.071 : 0.202],
-    [
-      0.382,
-      mix(hands.x, 0.47, 0.51) + 0.105 + 0.067 * (1 - ramp(x, -0.022, 0.26)),
-      mix(hands.y, 1.02 + 0.26 * high, 0.34),
-      mix(hands.z, 0.18, 0.47),
-    ],
-    [0.45, hands.x, hands.y, hands.z],
-    [
-      0.548,
-      mix(hands.x, endX, 0.45),
-      mix(hands.y, endY, block ? 0.76 : 0.36),
-      block ? hands.z - 0.021 : -0.765,
-    ],
-    [0.724, endX, endY, endZ],
-    [1, endX + 0.065, endY - 0.081, endZ + 0.047],
-  ])
-  const direction = curve(t, [
-    [0, 0.078, -0.861, 0.486 + breath * 0.172],
-    [0.105, 0.174, -0.561, 0.82],
-    [0.253, 0.131, block ? -0.42 : 0.545, 0.84],
-    [0.313, 0.153, block ? -0.637 : 0.479, block ? 0.745 : 0.864],
-    [0.39, 0.303 + 0.455 * high, (block ? -0.811 : -0.551) + 0.5 * high, block ? 0.462 : 0.716],
-    [0.45, strike.x, strike.y, strike.z],
-    [
-      0.509,
-      block ? strike.x : 0.71 * across,
-      block ? strike.y : -0.22 + 0.22 * high,
-      block ? strike.z : -0.86,
-    ],
-    [0.599, block ? strike.x : -0.55 + 0.8 * across, block ? strike.y : 0.487, block ? strike.z : -0.46],
-    [0.739, block ? strike.x : -0.63 + 0.55 * across, block ? strike.y : 0.825, block ? strike.z : 0.349],
-    [1, block ? strike.x : -0.58 + 0.55 * across, block ? strike.y : 0.61, block ? strike.z : 0.64],
-  ])
-  const angle = aim * hit * 0.59 - 0.34 * back + settle
-  hold(rig, grip, direction, angle)
-  return angle
-}
-
-function elbowAngles(rig) {
-  return rig.arms.map(([upper, lower]) => {
-    const axis = v(0, 0.348 * lower.scale.y, 0)
-      .applyQuaternion(lower.quaternion)
-      .add(lower.position)
-      .sub(upper.position)
-      .normalize()
-    const pole = v().subVectors(lower.position, upper.position)
-    pole.applyQuaternion(transport.setFromUnitVectors(axis, forward))
-    return Math.atan2(pole.y, pole.x)
-  })
+  return { angle: motion.z, elbows }
 }
 
 // A missed stroke can end at any point in its follow-through. Capture its
 // targets once per evaluation so replays can seek in either direction.
 function finishOfShot(rig, opts, release) {
-  // Lock the elbow twist to the end of the recovery. Recalculating it from
-  // each moving wrist can flip a bent elbow as the hands pass the shoulder.
-  if (!rig.recovered) {
-    advance(rig, 0.67, {}, true)
-    rig.recovered = elbowAngles(rig)
-  }
-  const angle = batting(rig, clamp(opts.fromShot), opts, 0)
+  const { angle, elbows } = batting(rig, clamp(opts.fromShot ?? 1), opts)
   const { torso, head, bat } = rig
   return {
     angle,
-    elbows: elbowAngles(rig).map((start, i) => {
-      const turn = rig.recovered[i] - start
+    elbows: elbows.map((start, i) => {
+      const turn = guardElbows[i] - start
       return start + release * Math.atan2(Math.sin(turn), Math.cos(turn))
     }),
     body: [
@@ -338,12 +446,15 @@ function finishOfShot(rig, opts, release) {
 // Two short skips to attack spin. The caller moves the root by
 // distance * smooth(t) along the pitch over 0.53 seconds. Footfalls are
 // specified in pitch space so planted boots stay fixed during acceleration.
-function advance(rig, t, opts, retreat) {
+function advance(rig, t, opts, retreat, recover = false) {
   const u = retreat ? 1 - t : t
-  const distance = opts.distance ?? 1.18
+  const distance = recover ? 0 : (opts.distance ?? 1.18)
   const release = ramp(t, 0, 0.67)
-  const shot = retreat && opts.fromShot != null && release < 1 ? finishOfShot(rig, opts, release) : null
+  const shot =
+    retreat && (opts.fromShot != null || recover) && release < 1 ? finishOfShot(rig, opts, release) : null
   if (shot && !t) return
+  const settled = 1 - ramp(t, 0, 0.29) + ramp(t, 0.707, 1)
+  const stance = guardTargets(t > 0.5 ? (opts.ready ?? 0) : 0)
   const motion = Math.sin(PI * u)
   const bounce = Math.sin(PI * 4 * u - 1.34) * motion
   const trunk = [
@@ -357,15 +468,20 @@ function advance(rig, t, opts, retreat) {
     -0.16 + 0.06 * motion,
     0.075 - 0.042 * motion,
   ]
+  trunk.forEach((x, i) => (trunk[i] = mix(x, stance.torso[i], settled)))
   if (shot) trunk.forEach((x, i) => (trunk[i] = mix(shot.body[i], x, release)))
-  if (shot) trunk[1] -= 0.132 * Math.sin(PI * ramp(t, 0, 0.37))
+  if (shot && opts.type !== 'sweep') trunk[1] -= (recover ? 0.043 : 0.132) * Math.sin(PI * ramp(t, 0, 0.37))
   body(rig, ...trunk)
 
   for (let i = 0; i < 2; i++) {
     // In reverse the rear shoe clears the popping crease in flight, then
     // grounds behind the line at t = 0.82. This also times stumpings.
-    const first = i ? ramp(u, 0.18, 0.605) : ramp(u, 0.008, 0.416)
-    const second = i ? ramp(u, 0.7, 0.986) : ramp(u, 0.505, 0.874)
+    const first = recover ? 0 : i ? ramp(u, 0.18, 0.605) : ramp(u, 0.008, 0.416)
+    const second = recover
+      ? 1 - ramp(t, i ? 0 : 0.208, i ? 0.293 : 0.624)
+      : i
+        ? ramp(u, 0.7, 0.986)
+        : ramp(u, 0.505, 0.874)
     const anchor = i ? 0.736 : 0.546
     const step = first * anchor + second * (1 - anchor)
     const lift = Math.sin(PI * first) + Math.sin(PI * second)
@@ -376,13 +492,20 @@ function advance(rig, t, opts, retreat) {
       i ? -1.46 + 0.19 * lift : -0.83 + 0.34 * lift,
       -0.21 * lift,
     ]
-    if (shot) target.forEach((x, k) => (target[k] = mix(x, shot.shoes[i][k], second)))
+    if (shot) {
+      target.forEach((x, k) => (target[k] = mix(x, shot.shoes[i][k], second)))
+      if (recover) target[1] += 0.032 * lift
+    }
     target[2] += (smooth(u) - step) * distance
     leg(rig, i, ...target)
   }
 
   const grip = v(0.397 + 0.057 * motion, 0.812 + 0.15 * motion + 0.032 * bounce, 0.039 + 0.077 * motion)
   const blade = v(0.078 + 0.15 * motion, -0.861 + 0.56 * motion, 0.486 + 0.407 * motion)
+  grip.lerp(stance.grip, settled)
+  // Carry the blade outside the rising back knee as the heels come together.
+  grip.x += 0.096 * Math.sin(PI * settled)
+  blade.lerp(stance.blade, settled)
   if (shot) {
     // Bring the handle around the front of the body, clear of the helmet.
     const arc = Math.sin(PI * release)
@@ -403,7 +526,7 @@ function advance(rig, t, opts, retreat) {
     }
     blade.x += 0.31 * arc
   }
-  hold(rig, grip, blade, shot ? shot.angle * (1 - release) : 0, shot?.elbows)
+  hold(rig, grip, blade, shot ? shot.angle * (1 - release) : 0, shot?.elbows ?? guardElbows)
 }
 
 // Local metres from the final guard, over 3.2 seconds. The caller applies
@@ -436,9 +559,11 @@ const walkSteps = [
 function walkIn(rig, t) {
   if (t >= 0.78) {
     // Dip the shoulder and ground the toe, then join stance at zero breath.
-    batting(rig, 0, {}, -(Math.sin((PI * (t - 0.78)) / 0.22) ** 2))
+    const tap = 1 - ramp(t, 0.78, 0.89)
+    guard(rig, tap + 0.218 * Math.sin(PI * ramp(t, 0.89, 1)), 0)
     return
   }
+  const stance = guardTargets(1)
   const offset = walkInOffset(t)
   const phase = (PI * (t - 0.03)) / 0.14
   const stride = Math.cos(phase)
@@ -447,15 +572,15 @@ function walkIn(rig, t) {
   const walk = 1 - settle
   body(
     rig,
-    0.025 * Math.sin(phase) * walk,
-    mix(0.902 - 0.025 * Math.cos(phase * 2), 0.845, settle) - 0.024 * Math.sin(PI * settle),
-    -0.015 * settle,
-    -1.19 * turn + 0.09 * walk * stride,
-    mix(-0.082, -0.33, settle),
-    -0.047 * settle - 0.025 * walk * Math.sin(phase),
-    -0.15 * settle - 0.47 * Math.sin(PI * ramp(t, 0.17, 0.78)),
-    -0.058 - 0.102 * settle - 0.33 * Math.sin(PI * ramp(t, 0.36, 0.78)),
-    0.075 * settle,
+    0.025 * Math.sin(phase) * walk + stance.torso[0] * settle,
+    mix(0.902 - 0.025 * Math.cos(phase * 2), stance.torso[1], settle) - 0.024 * Math.sin(PI * settle),
+    stance.torso[2] * settle,
+    stance.torso[3] * turn + 0.09 * walk * stride,
+    mix(-0.082, stance.torso[4], settle),
+    stance.torso[5] * settle - 0.025 * walk * Math.sin(phase),
+    stance.torso[6] * settle - 0.47 * Math.sin(PI * ramp(t, 0.17, 0.78)),
+    mix(-0.058, stance.torso[7], settle) - 0.33 * Math.sin(PI * ramp(t, 0.36, 0.78)),
+    stance.torso[8] * settle,
   )
   for (let i = 0; i < 2; i++) {
     const steps = walkSteps[i]
@@ -481,23 +606,23 @@ function walkIn(rig, t) {
   // comes across to take the handle. The wrists meet at the stance grip.
   const join = ramp(t, 0.43, 0.715)
   const grip = v(0.323 + 0.088 * turn, 0.88 + 0.025 * stride, -0.071 - 0.127 * stride).lerp(
-    v(0.397, 0.812, 0.039),
+    stance.grip,
     settle,
   )
   grip.x += 0.056 * Math.sin(PI * settle)
   const blade = v(0.175, -0.72 + 0.1 * stride, -0.58 - 0.09 * stride)
-    .lerp(v(0.078, -0.861, 0.486), ramp(t, 0.48, 0.78))
+    .lerp(stance.blade, ramp(t, 0.48, 0.78))
     .normalize()
   const up = v().copy(blade).negate()
   rig.bat.position.copy(grip)
   frame(rig.bat, up, v().crossVectors(v(1, 0, 0), up))
-  arm(rig, 1, v().copy(grip).addScaledVector(blade, 0.056), v(0.65, -0.48, 1), rig.bat)
+  arm(rig, 1, v().copy(grip).addScaledVector(blade, 0.056), v(0.65, -0.48, 1), rig.bat, -0.84)
   const free = v(-0.274, 0.804 + 0.052 * stride, -0.104 + 0.19 * stride).lerp(
     v().copy(grip).addScaledVector(blade, -0.056),
     join,
   )
   free.z -= 0.25 * Math.sin(PI * join)
-  arm(rig, 0, free, v(-0.6, -0.42, 0.79).lerp(v(-0.6, 0.12, -1), join))
+  arm(rig, 0, free, v(-0.6, -0.42, 0.79), null, mix(-2.138, -2 * PI + 2.71, join))
   const glove = rig.arms[0][2]
   if (glove) {
     glove.rotation.set(0.8 - 0.36 * stride, 0.28, -0.1)
@@ -989,20 +1114,46 @@ export function createPlayer(options = {}) {
   }
   const batTip = marker(rig.bat, -0.73),
     batBase = marker(rig.bat, -0.16)
+  // Local targets are solved independently on every frame. Blend from a
+  // freshly solved pose so a seek into the first stride works in reverse.
+  let previous
   function pose(action = 'idle', t = 0, opts = {}) {
+    if (opts.from) {
+      const { from, blend, ...target } = opts
+      pose(from.action, from.t, from.opts)
+      previous ??= rig.root.children.map(() => ({
+        position: new Vector3(),
+        quaternion: new Quaternion(),
+        scale: new Vector3(),
+      }))
+      rig.root.children.forEach((joint, i) => {
+        previous[i].position.copy(joint.position)
+        previous[i].quaternion.copy(joint.quaternion)
+        previous[i].scale.copy(joint.scale)
+      })
+      pose(action, t, target)
+      rig.root.children.forEach((joint, i) => {
+        joint.position.lerp(previous[i].position, 1 - blend)
+        joint.quaternion.slerp(previous[i].quaternion, 1 - blend)
+        joint.scale.lerp(previous[i].scale, 1 - blend)
+      })
+      return
+    }
     cursor = 0
     if (rig.finger) rig.finger.visible = false
     if (rig.openHand) rig.openHand.scale.y = 1
     if (role === 'umpire' && signals.has(action)) signal(rig, action, clamp(t))
     else if (rig.bat && action === 'salute') salute(rig, clamp(t))
+    else if (rig.bat && action === 'recover') advance(rig, clamp(t), opts, true, true)
     else if (rig.bat && action === 'walkIn') walkIn(rig, clamp(t))
     else if (rig.bat && (action === 'charge' || action === 'retreat'))
       advance(rig, clamp(t), opts, action === 'retreat')
     else if (action === 'run') running(rig, t, opts)
     else if (action === 'bowl') bowling(rig, clamp(t), opts)
-    else if (rig.bat && (action === 'stance' || action === 'shot')) {
-      batting(rig, action === 'stance' ? 0 : clamp(t), opts, action === 'stance' ? Math.sin(3.67 * t) : 0)
-    } else if (action === 'catch' || action === 'throw')
+    else if (rig.bat && (action === 'stance' || action === 'guard'))
+      guard(rig, opts.ready ?? 0, action === 'stance' ? (opts.breath ?? 1) * Math.sin(3.67 * t) : 0)
+    else if (rig.bat && action === 'shot') batting(rig, clamp(t), opts)
+    else if (action === 'catch' || action === 'throw')
       gathering(rig, role, clamp(t), opts, action === 'throw')
     else fielding(rig, role, action, t)
   }

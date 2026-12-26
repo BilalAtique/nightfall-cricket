@@ -87,7 +87,7 @@ export function feedback(g, m) {
     g.batting && r.hit && !r.wicket ? g.shot.type : '',
   ].filter(Boolean)
   return `<div class="result enter"><div class="resultName ${r.wicket ? 'red' : ''}">${big}</div><div class="reason">${label} <i>/</i> ${stat}</div>${notes.length ? `<div class="extra">${notes.join(' / ')}</div>` : ''}</div>
-   <div class="post enter">${btn('replay', 'Replay', 'replay')}${r.stumping || (r.runMargin != null && Math.abs(r.runMargin) < 0.45) ? btn('creaseCheck', r.stumping ? 'Stump check' : 'Run check', 'target') : ''}${btn('track', r.review ? 'LBW check' : 'Tracking', 'target')}${btn('next', m.state === 'live' ? 'Next ball' : m.state === 'interval' ? 'Innings break' : 'Result', 'next', 'primary')}</div>`
+   <div class="post enter">${btn('replay', 'Replay', 'replay')}${g.shot?.timing != null ? btn('batCam', 'Bat cam', 'bat') : ''}${r.stumping || (r.runMargin != null && Math.abs(r.runMargin) < 0.45) ? btn('creaseCheck', r.stumping ? 'Stump check' : 'Run check', 'target') : ''}${btn('track', r.review ? 'LBW check' : 'Tracking', 'target')}${m.c.mode === 'nets' ? btn('repeat', 'Repeat', 'swap') : ''}${btn('next', m.state === 'live' ? 'Next ball' : m.state === 'interval' ? 'Innings break' : 'Result', 'next', 'primary')}</div>`
 }
 
 export function tactics(g) {

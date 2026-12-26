@@ -1,4 +1,4 @@
-import { makeDelivery, resolveShot, stepOut } from './sim.js'
+import { makeDelivery, resolveShot, SIM_VERSION, stepOut } from './sim.js'
 import { teams } from './match.js'
 import { ib, btn, logo } from './art.js'
 
@@ -9,6 +9,7 @@ export function capture(g, innings) {
   const params = { ...input }
   delete params.history
   return {
+    simVersion: SIM_VERSION,
     params,
     partner: innings.partner,
     shot,
@@ -44,7 +45,7 @@ export function loadClip(m, clip) {
   const raw = makeDelivery({ ...params, history: i.team === m.c.home ? i.log.slice(0, index) : undefined })
   const d = advance ? stepOut(raw) : raw
   Object.assign(d, { freeHit, noBall })
-  let r = resolveShot({ ...shot, delivery: d, fielders: field })
+  let r = resolveShot({ ...shot, delivery: d, fielders: field, simVersion: b.film.simVersion ?? 1 })
   for (const [count, time] of calls || []) r = r.callRuns(count, time)
   // Use the recorded decision when reaching the target ended play early.
   r.wicket = b.wicket

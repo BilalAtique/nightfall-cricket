@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Line3, Vector3 } from 'three'
+import { Vector3 } from 'three'
 import { createPlayer, walkInOffset } from '../src/players.js'
 import { makeDelivery, stepOut } from '../src/sim.js'
 
@@ -30,16 +30,17 @@ test('the delivery stride joins onto the run at both ends without a pose jump', 
 })
 
 for (const hand of [1, -1]) {
-  test(`bat reaches deliveries across lines and lengths with hand ${hand}`, () => {
+  test(`the ball sits tangent to the willow face across lines and lengths with hand ${hand}`, () => {
     const player = createPlayer({ role: 'batter', hand })
     player.root.scale.x = hand
     player.root.position.set(-0.32 * hand, 0, 9.3)
-    const blade = new Line3(),
-      nearest = new Vector3()
+    const bat = player.batTip.parent
     let count = 0
     for (let seed = 0; seed < 3000; seed++) {
       const { contact, suggestedType, wide } = makeDelivery({ seed, hand })
       if (wide) continue
+      const scale = [0.961, 1, 1.039][seed % 3]
+      player.root.scale.set(hand * scale, scale, scale)
       const ball = new Vector3().copy(contact)
       player.pose('shot', 0.45, {
         contact: ball.clone().sub(player.root.position).divide(player.root.scale),
@@ -47,10 +48,12 @@ for (const hand of [1, -1]) {
         loft: seed % 2 === 0,
         aim: hand * ((seed % 6) - 3) * 0.52,
       })
-      player.batBase.getWorldPosition(blade.start)
-      player.batTip.getWorldPosition(blade.end)
-      blade.closestPointToPoint(ball, true, nearest)
-      assert.ok(ball.distanceTo(nearest) <= 0.036, 'bat missed seed ' + seed)
+      // The front face lies 17 mm forward of the blade axis. The ball
+      // radius stays constant even for a shorter or taller striker.
+      const center = bat.worldToLocal(ball)
+      assert.ok(center.y >= -0.718 && center.y <= -0.164, 'outside the blade on seed ' + seed)
+      assert.ok(Math.abs(center.x) < 1e-7, 'off-centre on seed ' + seed)
+      assert.ok(Math.abs((-center.z - 0.017) * scale - 0.036) < 1e-7, 'wrong contact depth on seed ' + seed)
       count++
     }
     assert.ok(count > 2500)
@@ -75,6 +78,8 @@ test('all animated sections have finite transforms at both detail levels', () =>
     })
     for (const action of [
       'stance',
+      'guard',
+      'recover',
       'shot',
       'walkIn',
       'charge',
@@ -366,5 +371,99 @@ test('a retreat joins a missed shot mid-follow-through without snapping the elbo
       })
     }
     comparePoses(player, ['retreat', 1, options], ['stance', 0])
+  }
+})
+
+test('the grounded guard breathes over a fixed blade and joins the common backlift', () => {
+  const player = createPlayer({ role: 'batter' })
+  const bat = player.batTip.parent
+  const vertices = bat.geometry.attributes.position
+  const toe = new Vector3()
+  for (const time of [0, 0.43, 1.29, 2]) {
+    player.pose('stance', time)
+    player.root.updateMatrixWorld()
+    const low = new Vector3()
+    let minimum = Infinity
+    for (let i = 0; i < vertices.count; i++) {
+      low.fromBufferAttribute(vertices, i).applyMatrix4(bat.matrixWorld)
+      minimum = Math.min(minimum, low.y)
+    }
+    assert.ok(minimum > -0.002 && minimum < 0.004, 'toe height ' + minimum)
+    player.batTip.getWorldPosition(toe)
+    assert.ok(Math.abs(toe.z - 0.218) < 0.003)
+    comparePoses(player, ['stance', time, { breath: 0 }], ['guard', 0])
+  }
+  comparePoses(player, ['charge', 1, { ready: 1 }], ['guard', 0, { ready: 1 }])
+  for (const type of ['drive', 'pull', 'cut', 'sweep', 'defend']) {
+    const options = { type, aim: 1.12, contact: { x: 0.701, y: 0.93, z: -0.65 } }
+    comparePoses(player, ['guard', 0, { ready: 1 }], ['shot', 0, options])
+    comparePoses(player, ['shot', 0.16], ['shot', 0.16, options])
+    comparePoses(player, ['shot', 1, options], ['recover', 0, options])
+    comparePoses(player, ['recover', 1, options], ['guard', 0])
+  }
+  player.pose('guard', 0, { ready: 1 })
+  assert.ok(player.batTip.getWorldPosition(toe).y > 0.58)
+  player.pose('shot', 0.25)
+  assert.ok(player.batTip.getWorldPosition(toe).y > 1.51)
+})
+
+test('stroke mechanics distinguish a kneeling sweep, back-foot shots, a block and a loft', () => {
+  const player = createPlayer({ role: 'batter' })
+  const [front, rear] = player.root.children.filter((m) => m.name === 'shoe')
+  const knee = player.root.children.filter((m) => m.name === 'shin')[1]
+  const tip = new Vector3()
+  player.pose('shot', 0.45, { type: 'sweep', aim: -1.34 })
+  assert.ok(knee.position.y > 0.14 && knee.position.y < 0.18)
+  assert.ok(front.position.z < -0.56 && rear.rotation.x < -1)
+  for (const type of ['pull', 'cut']) {
+    const options = {
+      type,
+      aim: type === 'cut' ? 1.27 : -1.27,
+      contact: { x: type === 'cut' ? 0.77 : 0.21, y: 1.04, z: -0.65 },
+    }
+    player.pose('shot', 0.45, options)
+    assert.ok(rear.position.z > 0.33 && front.position.z > -0.23)
+    assert.ok(knee.position.y > 0.37)
+    assert.ok(Math.abs(player.batTip.getWorldPosition(tip).y - 1.04) < 0.17)
+  }
+  player.pose('shot', 0.45, { type: 'defend' })
+  const block = player.batTip.getWorldPosition(new Vector3())
+  player.pose('shot', 0.75, { type: 'defend' })
+  assert.ok(block.distanceTo(player.batTip.getWorldPosition(tip)) < 0.08)
+  player.pose('shot', 0.45, { type: 'drive' })
+  assert.ok(front.position.z < -0.51)
+  player.pose('shot', 0.74, { type: 'drive', loft: true })
+  assert.ok(player.batTip.getWorldPosition(tip).y > 2.22)
+})
+
+test('the wrists and blade stay continuous through impact and recovery', () => {
+  const player = createPlayer({ role: 'batter' })
+  const elbows = player.root.children.filter((m) => m.name === 'forearm')
+  const bat = player.batTip.parent
+  for (const [type, x, y, aim] of [
+    ['drive', 0.33, 0.46, 0.07],
+    ['defend', 0.29, 0.081, 0],
+    ['sweep', -0.12, 0.53, -1.34],
+    ['pull', 0.15, 1.81, -1.46],
+    ['cut', 0.64, 1.04, 1.2],
+  ]) {
+    const opts = { type, aim, contact: { x, y, z: -0.65 } }
+    player.pose('guard', 0, { ready: 1 })
+    const blade = bat.quaternion.clone()
+    const arms = elbows.map((m) => m.position.clone())
+    for (const action of ['shot', 'recover']) {
+      for (let frame = 0; frame <= 200; frame++) {
+        player.pose(action, frame / 200, opts)
+        assert.ok(blade.angleTo(bat.quaternion) < 0.34, type + ' rotated abruptly at ' + action + ' ' + frame)
+        blade.copy(bat.quaternion)
+        elbows.forEach((elbow, i) => {
+          assert.ok(
+            elbow.position.distanceTo(arms[i]) < 0.15,
+            type + ' elbow jumped at ' + action + ' ' + frame,
+          )
+          arms[i].copy(elbow.position)
+        })
+      }
+    }
   }
 })

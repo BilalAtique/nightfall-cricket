@@ -196,7 +196,7 @@ async function launch(game) {
     updating = false
   }
 }
-function nextBall(intro = false) {
+function nextBall(intro = false, repeat = null) {
   if (m.state !== 'live') {
     show('summary')
     return
@@ -246,7 +246,15 @@ function nextBall(intro = false) {
     replay: false,
     release: false,
   }
-  if (batting) {
+  if (repeat) {
+    // Every attempt still counts in the practice stats. Preserve the actual
+    // flight (including seam deviation) and field, even across an over.
+    g.seed = repeat.seed
+    g.input = repeat.input
+    g.field = repeat.field
+    g.d = repeat.d
+    g.stock = repeat.stock
+  } else if (batting) {
     const opt = { seed, hand, difficulty: m.c.difficulty, pitch: m.c.pitch, age: m.i.balls, history: m.i.log }
     if (m.c.mode !== 'nets') Object.assign(opt, bowlingParams(m, bowler, cpuStyle(m, seed), seed))
     if (m.c.difficulty === 'club' && !m.i.log.length && !m.drill)
@@ -446,6 +454,7 @@ function finish() {
   const r = g.r
   g.frozen = false
   if (g.replay) {
+    g.technique = false
     g.check = false
     g.replay = false
     g.angle = null
@@ -480,27 +489,46 @@ function finish() {
   play.querySelector('.hud').outerHTML = ui.score(m, true)
   $('delivery').textContent = Math.round(g.d.speed) + ' km/h / ' + g.d.label
 }
-function replay(check = false) {
+function replay(mode = 'full') {
   if (g.phase !== 'result') return
+  const check = mode === 'crease'
+  const technique = mode === 'bat'
+  const review = check || technique
+  const { d, r } = g
   scene.reset()
   g.replay = true
   g.phase = 'flight'
   g.check = check
-  g.time = check ? g.d.contactTime + g.r.duration : 0
+  g.technique = technique
+  g.path = technique
+  g.time = check ? d.contactTime + r.duration : technique ? d.contactTime : 0
   g.angle = check ? 'crease' : 'side'
-  g.rate = check ? 0.25 : 0
+  g.rate = review ? 0.25 : 0
   g.frozen = false
   $('feedback').hidden = true
   $('action').hidden = false
-  const min = check ? Math.max(g.d.contactTime + (g.r.throwTime ?? 0), g.time - 0.46) : 0
-  $('action').innerHTML =
-    `${check ? '<div id="decision"><label>Crease camera</label><strong></strong><small></small></div>' : ''}<div class="replayBar ${check ? 'reviewing' : ''}">
-    ${ib('freeze', 'pause', 'Pause replay')}${check ? btn('step:-1', '', 'back', 'frameStep') + btn('step:1', '', 'next', 'frameStep') : btn('angle', 'Side', 'swap')}${btn('rate', check ? '0.25×' : 'Auto', null, 'playRate')}
-    <input id="scrub" aria-label="Replay position" type="range" min="${min}" max="${g.d.contactTime + g.r.duration + 0.25}" step=".001" value="${g.time}">
+  const min = check
+    ? Math.max(d.contactTime + (r.throwTime ?? 0), g.time - 0.46)
+    : technique
+      ? Math.max(0, g.time - 0.62)
+      : 0
+  const running = r.runningRuns > 0 || r.wicket === 'Run out'
+  const max =
+    d.contactTime +
+    (technique ? Math.min(0.52, running ? r.runStart : Infinity, r.duration + 0.23) : r.duration + 0.25)
+  const panel = review
+    ? '<div id="decision"><label>' +
+      (technique ? 'Bat cam' : 'Crease camera') +
+      '</label><strong></strong><small></small></div>'
+    : ''
+  const steps = review ? btn('step:-1', '', 'back', 'frameStep') + btn('step:1', '', 'next', 'frameStep') : ''
+  $('action').innerHTML = `${panel}<div class="replayBar ${review ? 'reviewing' : ''}">
+    ${ib('freeze', 'pause', 'Pause replay')}${steps}${technique ? '<button data-do="path" aria-pressed="true">Path</button>' : ''}${check ? '' : btn('angle', 'Side', 'swap')}${btn('rate', review ? '0.25×' : 'Auto', null, 'playRate')}
+    <input id="scrub" aria-label="Replay position" type="range" min="${min}" max="${max}" step="any" value="${g.time}">
     ${btn('skip', 'Done', 'skip')}
   </div>`
   $('scrub').addEventListener('input', (e) => seek(Number(e.target.value)))
-  if (check) {
+  if (review) {
     const buttons = play.querySelectorAll('.frameStep')
     buttons[0].setAttribute('aria-label', 'Previous frame')
     buttons[1].setAttribute('aria-label', 'Next frame')
@@ -517,6 +545,16 @@ function seek(time) {
   scene.render(g, 0, clock)
 }
 function decision() {
+  if (g.technique) {
+    const diff = Math.round((g.time - g.d.contactTime) * 1000)
+    $('decision').querySelector('strong').textContent = g.shot.type + ' / ' + g.r.timingLabel
+    $('decision').querySelector('small').textContent = diff
+      ? Math.abs(diff) + ' ms ' + (diff < 0 ? 'before' : 'after')
+      : g.r.hit
+        ? 'Bat contact'
+        : 'Ball at crease'
+    return
+  }
   if (!g.check) return
   const diff = Math.round((g.time - g.d.contactTime - g.r.duration) * 1000)
   $('decision').querySelector('strong').textContent = diff < 0 ? 'Checking' : g.r.wicket ? 'Out' : 'Not out'
@@ -569,8 +607,14 @@ function advance(dt) {
           ? { club: 0.4, pro: 0.6, elite: 0.84 }[m.c.difficulty]
           : 0.81
   g.time += dt * (replay && g.rate ? g.rate : g.running && !replay && u > 0 ? 0.94 : speed)
+  // Render the instant of impact even when two frames straddle it.
+  if (u < 0 && g.time >= d.contactTime) g.time = d.contactTime
   runningUI()
   if (replay) {
+    if (g.technique && (g.time >= Number($('scrub').max) || (u < 0 && g.time === d.contactTime))) {
+      g.time = Math.min(g.time, Number($('scrub').max))
+      freeze(true)
+    }
     if (g.check && old < d.contactTime + r.duration && g.time >= d.contactTime + r.duration) {
       g.time = d.contactTime + r.duration
       freeze(true)
@@ -596,7 +640,7 @@ function advance(dt) {
     meter()
     if (g.time >= g.d.contactTime) contact()
   }
-  if (old < g.d.bounceTime && g.time >= g.d.bounceTime) {
+  if (g.d.bounceTime <= g.d.contactTime && old < g.d.bounceTime && g.time >= g.d.bounceTime) {
     sound.effect('bounce', 0.56, g.d.pitch === 'dry' ? 0.8 : 1.04)
   }
   if (replay && u < 0 && g.time >= d.contactTime && r.hit) sound.knock(0.72)
@@ -653,6 +697,7 @@ function playClips(now) {
     ((r.stumping || r.wicket === 'Run out') && Math.abs(before - r.duration) < 0.21)
   s.time += clamp((now - lastFrame) / 1000, 0, 0.068) * (slow ? 0.35 : 1.27)
   lastFrame = now
+  if (before < 0 && s.time >= d.contactTime) s.time = d.contactTime
   const u = s.time - d.contactTime
   if (before < 0 && u >= 0 && r.hit) sound.knock(0.75)
   if (before < r.fieldTime && u >= r.fieldTime && r.fielderIndex >= 0) sound.effect('glove', 0.38)
@@ -873,9 +918,19 @@ function dispatch(cmd) {
   if (op === 'ready') return begin()
   if (op === 'release') return release()
   if (op === 'skip' && g.phase === 'flight') return finish()
-  if (op === 'freeze') return freeze(!g.frozen)
+  if (op === 'freeze') {
+    if (g.technique && g.frozen && g.time >= Number($('scrub').max)) seek(0)
+    return freeze(!g.frozen)
+  }
+  if (op === 'path' && g.technique) {
+    g.path = !g.path
+    play.querySelector('[data-do="path"]').setAttribute('aria-pressed', g.path)
+    return scene.render(g, 0, clock)
+  }
   if (op === 'angle') {
-    g.angle = { side: 'end', end: 'aerial', aerial: 'crease', crease: 'side' }[g.angle]
+    g.angle = g.technique
+      ? { side: 'front', front: 'behind', behind: 'blade', blade: 'side' }[g.angle]
+      : { side: 'end', end: 'aerial', aerial: 'crease', crease: 'side' }[g.angle]
     play.querySelector('[data-do="angle"]').outerHTML = btn(
       'angle',
       g.angle === 'end' ? 'End on' : g.angle,
@@ -883,8 +938,11 @@ function dispatch(cmd) {
     )
     return scene.render(g, 0, clock)
   }
-  if (op === 'creaseCheck') return replay(true)
-  if (op === 'step' && g.check && g.replay) return seek(g.time + Number(key) / 60)
+  if (op === 'creaseCheck') return replay('crease')
+  if (op === 'batCam') return replay('bat')
+  if (op === 'repeat' && m.c.mode === 'nets' && g.phase === 'result') return nextBall(false, g)
+  if (op === 'step' && (g.check || g.technique) && g.replay)
+    return seek(g.time + Number(key) / (g.technique ? 120 : 60))
   if (op === 'replay') return replay()
   if (op === 'next' && g.phase === 'result') return nextBall()
 }

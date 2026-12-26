@@ -314,3 +314,46 @@ test('run graph and current stand include extras without advancing the over', ()
   assert.equal(progression(m.i)[2].wicket, 'Bowled')
   assert.ok(worm(m, m.i).includes('LHR 9'))
 })
+
+test('v1.1 highlights retain the original return and manual run-out when a new drive reaches the rope', () => {
+  // Recorded against b62c34a. Without the old impact model there is no
+  // fielder and replaying the saved run calls throws.
+  const m = game(5)
+  const film = {
+    params: { seed: 8 },
+    partner: 1,
+    shot: { timing: 0, aim: 0.8, loft: false, type: 'drive' },
+    calls: [
+      [0, 0],
+      [1, 0.36],
+    ],
+    field: [
+      [0, 14.643546716739657],
+      [1.35, -6.6],
+      [3.9, 15.3],
+      [25, 6],
+      [23, -9],
+      [12, -21],
+      [-13, -20],
+      [-26, 9],
+      [-46, -34],
+      [-24, -56],
+      [26, 52],
+    ],
+  }
+  m.i.log.push({ film, ball: 0, id: 0, bowler: 10, wicket: 'Run out', runs: 0 })
+  const { r, d, field } = loadClip(m, highlights(m)[0])
+  assert.equal(r.outcome, 'Run out')
+  assert.equal(r.runs, 0)
+  assert.ok(Math.abs(r.duration - 2.8269695511593502) < 1e-8)
+  assert.ok(Math.abs(r.runMargin + 0.09551726644458025) < 1e-8)
+  assert.ok(Math.abs(r.fieldPoint.x - 20.98723890107428) < 1e-8)
+  const live = resolveShot({ delivery: d, fielders: field, ...film.shot })
+  assert.equal(live.boundary, 'Four')
+  const saved = capture({ input: film.params, shot: film.shot, field, d, r: live }, m.i)
+  assert.ok(saved.simVersion >= 2)
+  m.i.log[0] = { ...m.i.log[0], film: saved, wicket: null, boundary: 'Four', runs: 4 }
+  const replay = loadClip(m, highlights(m)[0]).r
+  assert.equal(replay.boundary, 'Four')
+  assert.equal(replay.duration, live.duration)
+})

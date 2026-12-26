@@ -558,37 +558,84 @@ function shotPenalty(type, { x, y }, aim) {
 // A straight bat can lift a full delivery. On shorter balls a horizontal
 // bat gets its leverage square of the wicket, and a yorker leaves little
 // room to get under the ball even with excellent timing.
-function loftPenalty(type, { x, y }, aim) {
+function loftPenalty(type, { x, y }, aim, side = clamp(x / 0.18, -1, 1)) {
   const off = Math.sin(aim)
   const yorker = 0.16 * clamp((0.28 - y) / 0.2)
   if (type === 'drive') {
-    const across = Math.max(0, Math.abs(x) - 0.22 - Math.sign(x) * off)
+    const across = Math.max(0, Math.abs(x) - 0.22 - side * off)
     return yorker + 0.14 * clamp(across / 0.36)
   }
   return yorker + 0.17 * clamp(1 - (type === 'cut' ? off : -off) * 1.8)
 }
 
-function batImpact(delivery, timing, worldAim, loft, type, difficulty, rnd) {
+// Contact can be on time but well away from the middle of the blade.
+// Work in the batter's frame, where positive x and face point to the off side.
+// The same reach can cause several of these effects, so use the largest loss.
+function bladeLoss(type, { x, y }, aim, loft) {
+  if (type === 'defend') return 0
+  const face = Math.sin(aim)
+  const square = Math.abs(face)
+  // The arms need space to rotate for a square stroke. At full extension
+  // the ball can still be reached, but the wrists cannot whip through it.
+  const stretch = clamp((Math.abs(x - 0.05 - 0.03 * square) - 0.53) / (0.37 - 0.08 * square))
+  const shoulder = clamp((y - 1.48) / 0.4)
+  const glance = type === 'drive' ? clamp((Math.abs(aim) - 1.25) / 0.63) : 0
+  const toe = clamp((0.2 - y) / 0.15)
+  const across = clamp((-x * face - (type === 'sweep' ? 0.18 : 0.055)) / 0.32)
+  // A cut needs room outside off. Pulling from outside off is possible,
+  // but the bat has to travel farther to meet the ball out in front.
+  const cramped = type === 'cut' ? clamp((0.22 - x) / 0.36) : 0
+  return Math.max(
+    0.39 * stretch ** 2,
+    0.4 * shoulder,
+    0.25 * glance,
+    (loft ? 0.32 : 0.17) * toe,
+    (type === 'pull' ? 0.34 : 0.42) * across,
+    0.48 * cramped,
+  )
+}
+
+// Unversioned v1.1 highlights used the timing penalty for all contact.
+export const SIM_VERSION = 2
+
+function batImpact(delivery, timing, worldAim, loft, type, difficulty, rnd, simVersion) {
   if (timing == null || !Number.isFinite(timing)) return { timingLabel: 'Left alone' }
   const defend = type === 'defend'
   const { hand = 1, contact } = delivery
   const pos = { x: hand * contact.x, y: contact.y }
   const aim = hand * worldAim
   const reach = clamp((Math.abs(pos.x - 0.06) - 0.5) / 0.5) + clamp((pos.y - 1.35) / 0.6)
-  const penalty =
-    shotPenalty(type, pos, aim) + 0.22 * reach + (loft && !defend ? loftPenalty(type, pos, aim) : 0)
+  const base = shotPenalty(type, pos, aim) + 0.22 * reach
+  // Keep the timing window on the original side of the stroke. Once hit,
+  // the face can open or close smoothly on either side of middle stump.
+  const lifting = loft && !defend
+  const difficultyLoss = base + (lifting ? loftPenalty(type, pos, aim, Math.sign(pos.x)) : 0)
   // A late change in line leaves less time to align the blade.
   const move = Math.abs(delivery.turn) * Math.max(0, contact.z - delivery.length) * RAD
   const adjustment = 0.08 * clamp((move - 0.12) / 0.56) + 0.04 * clamp(Math.abs(delivery.swing) / 0.38)
   const window =
-    (windows[difficulty] ?? windows.club) * (defend ? 1.3 : 1) * (1 - 0.34 * penalty - adjustment)
+    (windows[difficulty] ?? windows.club) * (defend ? 1.3 : 1) * (1 - 0.34 * difficultyLoss - adjustment)
   const error = timing / window
   const off = Math.abs(error)
   if (off > 1 || Math.abs(pos.x - 0.04) > 1.0 || pos.y > 1.96) {
     return { timingLabel: timing < 0 ? 'Too early' : 'Too late' }
   }
   const timingLabel = off <= 0.19 ? 'Perfect' : off <= 0.42 ? 'Good' : timing < 0 ? 'Early' : 'Late'
-  const quality = clamp(1 - off ** 1.65 - penalty)
+  let contactLoss = difficultyLoss,
+    twist = 0,
+    toe = 0
+  if (simVersion >= 2) {
+    const penalty = base + (lifting ? loftPenalty(type, pos, aim) : 0)
+    const loss = bladeLoss(type, pos, aim, loft)
+    // Reward a front foot planted on the line of a drive without widening
+    // the timing window. A strike off the toe twists the bat and flies flatter.
+    const through =
+      type === 'drive' ? clamp(1 - Math.abs(aim - 1.75 * pos.x) / 0.5) * clamp((0.84 - pos.y) / 0.25) : 0
+    contactLoss = Math.max(penalty - 0.068 * through * Math.sin(aim) ** 2, loss)
+    twist = Math.max(0, loss - penalty)
+    toe = 16 * clamp((0.2 - pos.y) / 0.15)
+  }
+  const quality = clamp(1 - off ** 1.65 - contactLoss)
   const edge = off > 0.83 || (off > 0.47 && quality < 0.28 && rnd() < 0.6)
   const jitter = rnd() * 2 - 1
   // Late contact opens the face to the off side. Thin edges can go back
@@ -608,7 +655,7 @@ function batImpact(delivery, timing, worldAim, loft, type, difficulty, rnd) {
   }
   const angle = defend
     ? aim * 0.45 + jitter * 0.15
-    : aim + error * 0.52 + jitter * (0.026 + 0.21 * (1 - quality))
+    : aim + error * 0.52 + jitter * (0.026 + 0.21 * (1 - quality) + 0.24 * twist)
   // A glance or ramp behind square redirects incoming pace. It cannot
   // carry the same power as a front-foot drive through the line.
   const ramp = clamp((Math.abs(aim) - 1.47) / 1.1)
@@ -623,7 +670,7 @@ function batImpact(delivery, timing, worldAim, loft, type, difficulty, rnd) {
   const elevation = defend
     ? -18
     : loft
-      ? 33 + 12 * (1 - quality) + 6 * jitter - clamp((error - 0.08) / 0.6) * 30 - 12 * ramp
+      ? 33 + 12 * (1 - quality) + 6 * jitter - clamp((error - 0.08) / 0.6) * 30 - 12 * ramp - toe
       : (type === 'pull' ? 2 : type === 'cut' ? 1 : -0.5) + 5 * jitter + (1 - quality) * 8
   return { timingLabel, quality, edge, angle: hand * angle, velocity, elevation: elevation * RAD }
 }
@@ -902,6 +949,7 @@ function runBetweenWickets(base, delivery, rnd, defend = false, hesitation = 0) 
 
 export function resolveShot({
   delivery,
+  simVersion = SIM_VERSION,
   timing,
   aim = 0,
   loft = false,
@@ -911,7 +959,7 @@ export function resolveShot({
   fielders = defaultField(delivery.keeperZ, delivery.hand),
 }) {
   const rnd = randomSource(seed ^ 0x76fa8972)
-  const impact = batImpact(delivery, timing, aim, loft, type, difficulty, rnd)
+  const impact = batImpact(delivery, timing, aim, loft, type, difficulty, rnd, simVersion)
   if (impact.velocity == null) {
     const pad = padContact(delivery, timing)
     return pad
@@ -1076,7 +1124,8 @@ export function chooseShot({
           ? (rnd() - 0.5) * 2.5 + 0.42 * pos.x
           : (type === 'cut' ? 1 : -1) * (0.5 + 1.2 * rnd())
     const risk = coverage(fielders, contact, hand * angle, loft)
-    const score = rnd() * 0.38 - risk - 2 * (loft ? loftPenalty(type, pos, angle) : 0)
+    const loss = Math.max(bladeLoss(type, pos, angle, loft), loft ? loftPenalty(type, pos, angle) : 0)
+    const score = rnd() * 0.38 - risk - 2 * loss
     if (score > best) {
       best = score
       aim = hand * angle

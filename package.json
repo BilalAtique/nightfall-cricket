@@ -1,12 +1,12 @@
 {
   "name": "nightfall-cricket",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node tools/build.mjs",
     "apk": "npm run build && bash tools/android.sh",
-    "check": "node --test tests/sim.test.js tests/match.test.js && node --test tests/players.test.js tests/ground.test.js && node --test tests/tactics.test.js",
+    "check": "node --test tests/sim.test.js tests/match.test.js && node --test tests/players.test.js tests/ground.test.js && node --test tests/tactics.test.js tests/batting.test.js",
     "lint": "eslint src tests tools eslint.config.js",
     "playthrough": "npm run build && node tools/playthrough.mjs",
     "scenarios": "npm run build && node tools/scenarios.mjs"

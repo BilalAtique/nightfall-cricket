@@ -10,6 +10,7 @@ const ivory = '#f7f8f3',
   rubber = '#233042',
   hair = '#211b1c'
 const cloth = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.79 })
+const leather = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.54 })
 const skinSurface = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.62 })
 const shell = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, metalness: 0.13 })
 const shade = (c, s) => new T.Color(c).multiplyScalar(s)
@@ -942,106 +943,210 @@ function spikes(part, kit, sign) {
   const { primary, secondary, shadeKit } = kit
   const graphite = '#273040',
     trim = '#bbc8d0'
-  const sole = [
-    [-0.093, 0.057, 0.125, 0, -0.049],
-    [-0.087, 0.062, 0.134, 0, -0.052],
-    [-0.078, 0.063, 0.14, 0, -0.054],
-    [-0.066, 0.065, 0.142, 0, -0.054],
-    [-0.059, 0.063, 0.144, 0, -0.056],
+  // A rolled toe, a narrow waist under the arch and a cupped heel. All
+  // overlays follow the last, including the lace ends and the sole trim.
+  const last = [
+    [-0.093, 0.055, 0.123, -0.045],
+    [-0.088, 0.061, 0.134, -0.051],
+    [-0.081, 0.064, 0.14, -0.055],
+    [-0.071, 0.065, 0.141, -0.055],
+    [-0.061, 0.065, 0.143, -0.056],
+    [-0.054, 0.063, 0.142, -0.056],
+    [-0.04, 0.062, 0.137, -0.056],
+    [-0.03, 0.06, 0.124, -0.049],
+    [-0.021, 0.058, 0.108, -0.039],
+    [-0.009, 0.056, 0.088, -0.026],
+    [0.007, 0.055, 0.075, -0.015],
+    [0.023, 0.054, 0.062, -0.004],
+    [0.04, 0.053, 0.058, 0],
+    [0.049, 0.049, 0.053, 0],
+    [0.052, 0.043, 0.047, 0],
   ]
-  part.loft(graphite, [[-0.093, 0, 0], sole[0], sole[1]], 13)
-  part.loft(trim, sole.slice(1), 13)
-  part.loft(
-    ivory,
-    [
-      sole.at(-1),
-      [-0.048, 0.064, 0.142, 0, -0.059],
-      [-0.034, 0.061, 0.134, 0, -0.058],
-      [-0.025, 0.061, 0.12, 0, -0.049],
-      [-0.016, 0.058, 0.101, 0, -0.036],
-      [0.002, 0.056, 0.078, 0, -0.017],
-      [0.023, 0.055, 0.063, 0, -0.003],
-      [0.047, 0.051, 0.056, 0, 0, 0.7],
-      [0.049, 0.042, 0.042, 0, 0, 0.57],
-    ],
-    13,
-  )
-  part.loft(
-    shadeKit,
-    [
-      [0.029, 0.056, 0.064],
-      [0.043, 0.056, 0.059],
-      [0.044, 0.051, 0.051],
-    ],
-    11,
-  )
-  for (let i = 0; i < 4; i++) {
-    const y = 0.011 - i * 0.0099,
-      z = -0.083 - i * 0.017
-    for (const s of [-1, 1]) {
-      part.pipe(
-        trim,
-        [
-          [s * 0.027, y - 0.002, z],
-          [s * 0.009, y + 0.007, z - 0.007],
-          [-s * 0.025, y - 0.012, z - 0.019],
-        ],
-        0.0029,
-        4,
-      )
-      part.oval(graphite, s * 0.027, y - 0.003, z, 0.004, 0.003, 0.004, 5, 3)
-    }
+  function point(angle, y, lift = 0, light = 1) {
+    const [w, d, z] = section(last, y)
+    const s = Math.sin(angle),
+      c = Math.cos(angle)
+    const arch = bell((c - 0.23) / 0.44)
+    const x = (w + lift) * Math.sign(s) * Math.abs(s) ** 0.84 * (1 - 0.096 * c - 0.12 * arch)
+    const toe = Math.max(0, -c) ** 5
+    return [
+      x + sign * 0.005 * toe,
+      y + 0.012 * toe + 0.005 * arch * (s * sign < 0 ? 1 : 0.22),
+      z + (d + lift) * c,
+      light,
+    ]
   }
+  function wrap(i, k, color) {
+    part.strip(k - i + 1, 16, color, (u, j) => point(TAU * u, last[i + j][0], 0, j === 0 ? 0.75 : 0.99), true)
+  }
+  wrap(0, 2, graphite)
+  wrap(2, 5, ice)
+  wrap(5, 12, ivory)
+  wrap(12, 14, shadeKit)
+  part.strip(2, 16, graphite, (u, j) => (j ? point(u * TAU, -0.093) : [0, -0.09, -0.05]), true)
+  // Woven overlays, TPU heel support and two-piece midsole.
+  const overlay = (start, span, y, h, color, lift = 0.002, n = 8) => {
+    part.strip(2, n, color, (u, j) => point(start + span * u, y(u) + j * h, lift))
+  }
+  overlay(-0.96, 1.92, (u) => -0.034 + 0.021 * bell((u - 0.5) / 0.31), 0.015, primary, 0.003)
+  overlay(-0.92, 1.84, (u) => -0.034 + 0.021 * bell((u - 0.5) / 0.31), 0.003, secondary, 0.004)
+  overlay(-0.23, 0.46, () => -0.009, 0.043, shadeKit, 0.004, 4)
+  overlay(PI - 0.81, 1.62, (u) => -0.047 + 0.005 * Math.cos(u * TAU), 0.005, trim, 0.003)
+  overlay(PI - 0.76, 1.52, (u) => -0.051 + 0.005 * Math.cos(u * TAU), 0.002, shadeKit, 0.003)
   for (const s of [-1, 1]) {
-    const x = s * sign
-    part.pipe(
-      primary,
-      [
-        [x * 0.045, 0.014, 0.023],
-        [x * 0.058, -0.015, -0.015],
-        [x * 0.062, -0.045, -0.068],
-        [x * 0.052, -0.048, -0.127],
-      ],
-      0.0072,
-      6,
-    )
-    part.pipe(
-      secondary,
-      [
-        [x * 0.053, -0.004, -0.031],
-        [x * 0.063, -0.033, -0.067],
-        [x * 0.057, -0.042, -0.098],
-      ],
-      0.004,
-      5,
-    )
-    part.pipe(
-      shadeKit,
-      [
-        [x * 0.042, -0.019, 0.043],
-        [x * 0.054, -0.044, 0.021],
-        [x * 0.056, -0.056, 0.008],
-      ],
-      0.005,
-      5,
-    )
-    for (let i = 0; i < 4; i++) {
-      const z = 0.026 - 0.051 * i
+    const side = (s * PI) / 2
+    const heel = (u) => u * (s > 0 ? 1 : -1) + (s > 0 ? 0 : 1)
+    const slash = (u) => -0.03 - 0.018 * Math.sin(PI * heel(u)) + 0.011 * heel(u)
+    overlay(side - 0.73, 1.46, slash, 0.014, primary, 0.003, 10)
+    overlay(side - 0.54, 1.08, (u) => slash(0.13 + 0.74 * u) + 0.014, 0.004, secondary, 0.004, 8)
+    overlay(side - 0.65, 1.3, (u) => -0.068 + 0.004 * Math.sin(PI * heel(u)), 0.004, shadeKit, 0.0026)
+    overlay(side - 0.58, 1.16, () => -0.084, 0.003, primary, 0.002)
+    // Visible metal-tipped studs set into the dark rubber tread.
+    for (let i = 0; i < 5; i++) {
+      const z = 0.037 - 0.047 * i,
+        x = s * (i === 4 ? 0.028 : 0.034)
+      const h = i === 4 ? -0.091 : -0.098
       part.loft(
         graphite,
         [
-          [-0.099, 0.005, 0.006, x * 0.034, z],
-          [-0.091, 0.011, 0.012, x * 0.034, z],
+          [h + 0.002, 0.006, 0.007, x, z],
+          [h + 0.014, 0.012, 0.014, x, z],
         ],
-        5,
+        6,
+      )
+      part.loft(
+        trim,
+        [
+          [h - 0.001, 0.004, 0.004, x, z],
+          [h + 0.004, 0.006, 0.006, x, z],
+        ],
+        6,
       )
     }
   }
-  part.oval(primary, 0, -0.031, 0.069, 0.036, 0.019, 0.008, 10, 5)
+  // Cross the laces over the tongue rather than letting them pass through it.
+  for (let i = 0; i < 5; i++) {
+    const y = 0.019 - i * 0.01
+    for (const s of [-1, 1]) {
+      const angle = PI + s * 0.55
+      overlay(angle - 0.092, 0.184, () => y - 0.004, 0.008, graphite, 0.005, 3)
+      overlay(
+        PI - 0.55,
+        1.1,
+        (u) => y - 0.005 + s * 0.011 * (u - 0.5),
+        0.0036,
+        i % 2 ? ivory : ice,
+        s > 0 ? 0.005 : 0.004,
+        6,
+      )
+    }
+  }
+}
+
+function battingPad(part, { primary, secondary, shadeKit }, sign) {
+  const piping = '#a0afbb',
+    seam = '#778895'
+  // Radius and rebound foam depth change from the knee roll to the instep.
+  const shell = [
+    [-0.08, 0.032, 0.015, 0.077],
+    [-0.071, 0.074, 0.044, 0.071],
+    [-0.048, 0.094, 0.058, 0.065],
+    [0.004, 0.099, 0.064, 0.061],
+    [0.067, 0.099, 0.06, 0.06],
+    [0.107, 0.098, 0.058, 0.06],
+    [0.233, 0.094, 0.061, 0.055],
+    [0.344, 0.088, 0.06, 0.054],
+    [0.383, 0.092, 0.058, 0.057],
+    [0.406, 0.099, 0.058, 0.062],
+    [0.422, 0.088, 0.048, 0.064],
+    [0.427, 0.068, 0.032, 0.065],
+  ]
+  part.loft(
+    '#bcc9d1',
+    [[-0.081, 0, 0, 0, 0.077], ...shell.map(([y, w, d, z]) => [y, w, d, 0, z]), [0.428, 0, 0, 0, 0.065]],
+    14,
+  )
+  function surface(theta, y, extra, light = 1) {
+    const [w, d, z] = section(shell, y)
+    return [(w + extra * 0.26) * Math.sin(theta), y, z + (d + extra) * Math.cos(theta), light]
+  }
+  // Narrow canes of closed-cell foam under stitched covers. Keep the
+  // channels rounded at the top where they tuck beneath the knee roll.
+  function ribs(count, span, rows) {
+    for (let i = 0; i < count; i++) {
+      const k = i - (count - 1) / 2
+      part.strip(rows.length, 5, ivory, (u, j) => {
+        const [y, padding, scale] = rows[j]
+        const crease = (2 * u - 1) ** 4
+        const theta = (k + (u - 0.5) * scale) * span
+        return surface(theta, y, padding - 0.017 * crease, 0.98 - 0.38 * crease - 0.018 * Math.abs(k))
+      })
+    }
+  }
+  ribs(7, 0.291, [
+    [0.1, 0.003, 0.73],
+    [0.114, 0.02, 0.97],
+    [0.144, 0.023, 1],
+    [0.346, 0.022, 1],
+    [0.377, 0.017, 0.94],
+    [0.388, 0.005, 0.72],
+  ])
+  ribs(5, 0.366, [
+    [-0.061, 0.002, 0.71],
+    [-0.043, 0.014, 0.99],
+    [0.004, 0.018, 1],
+    [0.047, 0.015, 0.98],
+    [0.064, 0.002, 0.73],
+  ])
+  const band = (color, y, h, rise, span, arc = 0) => {
+    part.strip(3, 12, color, (u, j) =>
+      surface((u - 0.5) * span, y + arc * (2 * u - 1) ** 2 + j * h * 0.5, rise),
+    )
+  }
+  band(shadeKit, 0.065, 0.046, 0.019, 2.55, -0.002)
+  band(primary, 0.071, 0.034, 0.021, 2.52, -0.002)
+  band(secondary, 0.078, 0.004, 0.022, 2.1, -0.002)
+  band(ice, 0.101, 0.004, 0.022, 2.26, -0.002)
+  band(ivory, 0.378, 0.034, 0.022, 2.65, -0.008)
+  band(piping, 0.39, 0.005, 0.025, 2.38, -0.006)
+  band(shadeKit, 0.4, 0.011, 0.025, 2.38, -0.006)
+  for (const side of [-1, 1]) {
+    part.strip(shell.length, 5, ivory, (u, j) => {
+      const edge = (2 * u - 1) ** 4
+      return surface(side * 1.26 + 0.5 * (u - 0.5), shell[j][0], 0.014 - 0.017 * edge, 0.99 - 0.29 * edge)
+    })
+    part.strip(shell.length, 1, shadeKit, (u, j) =>
+      surface(side * 1.22 + 0.044 * (u - 0.5), shell[j][0], 0.02),
+    )
+  }
+  // Straps start inside the side wings and wrap around the calf. The
+  // adjustable overlap and fabric pull tab sit on the outside of each leg.
+  for (const [y, w, d, z] of [
+    [0.052, 0.085, 0.094, -0.005],
+    [0.187, 0.078, 0.085, -0.01],
+    [0.322, 0.071, 0.072, 0],
+  ]) {
+    const strap = (a, lift, h) => [(w + lift) * Math.sin(a), y + h, z + (d + lift) * Math.cos(a)]
+    part.strip(5, 15, ice, (u, j) => {
+      const edge = (j - 2) / 2
+      return [
+        ...strap(0.99 + u * (TAU - 1.98), 0.003 - 0.006 * edge ** 4, 0.0175 * edge),
+        1 - 0.39 * edge ** 4,
+      ]
+    })
+    for (const edge of [-1, 1])
+      part.strip(2, 12, seam, (u, j) => strap(1.22 + u * (TAU - 2.44), 0.003, edge * 0.013 + j * 0.0015))
+    for (const [t, width, rise, paint] of [
+      [2.07, 0.94, 0.005, ivory],
+      [2.42, 0.15, 0.007, shadeKit],
+      [2.32, 0.045, 0.008, secondary],
+    ])
+      part.strip(2, 4, paint, (u, j) => strap(sign * t + width * (u - 0.5), rise, (j - 0.5) * 0.031))
+  }
 }
 
 function legs(root, kit, sign) {
-  const { primary: p, secondary: s, low, padded, shadeKit: dark } = kit
+  const { primary: p, low, padded, shadeKit: dark } = kit
   const n = low ? 7 : 12,
     a = new Part(),
     b = new Part(),
@@ -1077,20 +1182,9 @@ function legs(root, kit, sign) {
       n,
     )
   }
-  if (padded) {
-    // +Z points down the knee's facing direction, along the front of the pad.
-    for (let i = 0; i < 3; i++) {
-      const y = 0.052 + i * 0.133
-      if (!low)
-        b.loft(
-          ice,
-          [
-            [y, 0.085 - i * 0.005, 0.097 - i * 0.008, 0, -0.007],
-            [y + 0.035, 0.085 - i * 0.005, 0.097 - i * 0.008, 0, -0.007],
-          ],
-          10,
-        )
-    }
+  // In shin space +Z faces outward from the knee, +Y points to the ankle.
+  if (padded && !low) battingPad(b, kit, sign)
+  else if (padded) {
     b.loft(
       ice,
       [
@@ -1112,41 +1206,6 @@ function legs(root, kit, sign) {
       ],
       n,
     )
-    if (!low) {
-      for (let i = -3; i <= 3; i++) {
-        const z = 0.12 - 0.004 * i * i
-        b.loft(
-          ivory,
-          [
-            [0.106, 0.009, 0.008, i * 0.027, z],
-            [0.125, 0.014, 0.02, i * 0.027, z],
-            [0.36, 0.013, 0.019, i * 0.023, z],
-            [0.389, 0.01, 0.012, i * 0.024, z],
-          ],
-          7,
-        )
-      }
-      for (let i = -2; i <= 2; i++)
-        b.oval(ice, i * 0.032, 0.005, 0.138 - i * i * 0.004, 0.014, 0.056, 0.007, 7, 4)
-      b.loft(
-        ivory,
-        [
-          [0.377, 0.093, 0.036, 0, 0.104],
-          [0.408, 0.102, 0.042, 0, 0.1],
-          [0.434, 0.086, 0.03, 0, 0.105],
-        ],
-        n,
-      )
-      b.pipe(
-        s,
-        [
-          [-0.068, 0.096, 0.127],
-          [0, 0.096, 0.136],
-          [0.068, 0.096, 0.127],
-        ],
-        0.005,
-      )
-    }
   }
   if (!low) spikes(c, kit, sign)
   else {
@@ -1287,9 +1346,42 @@ function sleeve(upper, lower, kit, sign) {
     },
     true,
   )
-  const tape = kit.padded ? ivory : primary
+  if (kit.padded) {
+    // Ribbed towelling and a hook-and-loop closure, joined to the forearm.
+    lower.loft(
+      ivory,
+      [
+        [0.226, 0.034, 0.033],
+        [0.231, 0.04, 0.038],
+        [0.241, 0.042, 0.039],
+        [0.267, 0.042, 0.04],
+        [0.275, 0.041, 0.038],
+        [0.29, 0.043, 0.04],
+        [0.3, 0.041, 0.037],
+        [0.314, 0.039, 0.037, 0, 0, 0.78],
+        [0.32, 0.036, 0.035, 0, 0, 0.65],
+      ],
+      14,
+    )
+    for (const [y, h, r, tint] of [
+      [0.235, 0.004, 0.042, secondary],
+      [0.245, 0.019, 0.043, shadeKit],
+      [0.27, 0.003, 0.042, secondary],
+      [0.291, 0.003, 0.0435, ice],
+    ]) {
+      lower.loft(
+        tint,
+        [
+          [y, r, r - 0.002],
+          [y + h, r, r - 0.002],
+        ],
+        14,
+      )
+    }
+    return
+  }
   lower.loft(
-    tape,
+    primary,
     [
       [0.214, 0.033, 0.029],
       [0.22, 0.038, 0.035],
@@ -1319,67 +1411,121 @@ function sleeve(upper, lower, kit, sign) {
 
 function glove(part, kit, sign) {
   const { primary, secondary, shadeKit } = kit
-  // The grip passes along the local Y axis, between the palm and the curled
-  // fingers. Each knuckle has a separate panel with a flex groove.
+  // Work around the grip, with the left glove higher up the handle. The
+  // index fingers face one another. Offset the heel of each hand so that
+  // its forearm can enter at a different angle throughout the swing.
+  const palm = sign === 1 ? 1.16 : -0.86
+  const point = (arc, y, r, light = 1) => [r * Math.sin(arc + palm), y, r * Math.cos(arc + palm), light]
+  const seam = '#7a8995',
+    lining = '#b9c4c7'
   part.loft(
-    '#95aabc',
+    lining,
     [
-      [-0.055, 0.036, 0.033],
-      [-0.046, 0.048, 0.047],
-      [0.038, 0.05, 0.046],
-      [0.054, 0.038, 0.034],
+      [-0.053, 0.017, 0.017],
+      [-0.052, 0.036, 0.035, 0, 0, 0.71],
+      [-0.045, 0.044, 0.044],
+      [0.045, 0.044, 0.044],
+      [0.052, 0.036, 0.035, 0, 0, 0.71],
+      [0.053, 0.017, 0.017],
     ],
-    14,
+    16,
   )
-  for (let i = 0; i < 4; i++) {
-    const y = (i - 1.5) * 0.025,
-      scale = i === 0 ? 0.88 : 1
-    for (const z of [-1, 1]) {
-      part.loft(
-        ivory,
-        [
-          [y - 0.011, 0.035 * scale, 0.018, 0, z * 0.03, 0.66],
-          [y - 0.008, 0.049 * scale, 0.023, 0, z * 0.03],
-          [y + 0.006, 0.05 * scale, 0.024, 0, z * 0.03],
-          [y + 0.011, 0.033 * scale, 0.018, 0, z * 0.03, 0.71],
-        ],
-        10,
+  // A softly rounded, trapezoidal foam block. Recess its ends into the soft
+  // leather underlay rather than cutting the finger pads straight across.
+  const pad = (a, b, y, half, radius, tint, skew = 0, n = 6) => {
+    part.strip(5, n, tint, (u, j) => {
+      const end = Math.abs(2 * u - 1) ** 8,
+        edge = (j - 2) / 2
+      const corner = 1 - 0.09 * end
+      const angle = a + (b - a) * (u + (0.5 - u) * 0.09 * edge ** 4)
+      const r = radius - 0.014 * edge ** 4 - 0.0135 * end
+      return point(
+        angle,
+        y + edge * corner * half + skew * (u - 0.5),
+        r,
+        0.99 - 0.27 * edge ** 4 - 0.18 * end,
       )
-    }
-    part.oval(kit.secondary, sign * 0.047 * scale, y, -0.027, 0.005, 0.008, 0.012, 7, 4)
-    part.oval('#f1f1e8', -sign * 0.029, y, -0.021, 0.027 * scale, 0.012, 0.023, 7, 4)
+    })
   }
-  part.loft(
-    ivory,
-    [
-      [-0.048, 0.017, 0.03, sign * 0.038, 0],
-      [-0.038, 0.023, 0.043, sign * 0.04, 0],
-      [0.028, 0.024, 0.043, sign * 0.041, 0],
-      [0.044, 0.018, 0.034, sign * 0.036, 0],
-    ],
-    12,
-  )
-  part.oval(shadeKit, sign * 0.06, 0, 0, 0.007, 0.03, 0.032, 9, 5)
-  part.oval(primary, sign * 0.064, 0, 0, 0.006, 0.026, 0.028, 9, 5)
+  for (let i = 0; i < 4; i++) {
+    const y = (i - 1.5) * 0.025 * sign,
+      small = i === 0,
+      radius = small ? 0.055 : 0.058,
+      shift = (i - 1) * 0.038
+    pad(0.73 + shift, 2.05 + shift, y, 0.012, radius, ivory, sign * 0.003, 8)
+    pad(2.06 + shift, 3.24 + shift, y + sign * 0.001, 0.0119, radius - 0.002, ivory, -sign * 0.002, 8)
+    pad(3.24 + shift, 3.91 + shift, y, 0.011, radius - 0.006, ice, -sign * 0.004, 4)
+    // Contrast the flex joint and leave a fine stitch line on the knuckle.
+    part.strip(2, 3, i === 3 ? secondary : shadeKit, (u, j) =>
+      point(
+        1.67 + shift - j * 0.072 + 0.033 * u,
+        y + 0.016 * (u - 0.5),
+        radius + 0.001 - 0.004 * (2 * u - 1) ** 4,
+      ),
+    )
+    part.strip(2, 5, seam, (u, j) =>
+      point(
+        0.89 + shift + 0.96 * u,
+        y - 0.0076 + 0.001 * j + sign * 0.003 * (u - 0.5),
+        radius - 0.001 - 0.003 * (2 * u - 1) ** 4,
+      ),
+    )
+    part.strip(2, 5, i === 3 ? secondary : ice, (u, j) =>
+      point(2.25 + shift + 0.775 * u, y + 0.004 + 0.002 * j, radius - 0.0016 - 0.002 * (2 * u - 1) ** 4),
+    )
+  }
+  // Split metacarpal protection with a recessed leather badge. The chevron
+  // follows the rounded foam instead of floating on a flat rectangle.
+  pad(-1.31, 0.82, 0, 0.052, 0.0605, ice, 0, 11)
+  pad(-1.21, -0.71, 0, 0.046, 0.064, ivory, 0, 5)
+  pad(-0.68, 0.77, 0, 0.048, 0.067, ivory, 0, 10)
+  const patch = (width, height, radius, color) => {
+    part.strip(7, 8, color, (u, j) => {
+      const y = (j - 3) / 3
+      return point(
+        (u - 0.5) * width * (1 - 0.28 * y ** 4),
+        height * y,
+        radius - 0.001 * (y ** 4 + (2 * u - 1) ** 4),
+        1 - 0.16 * y ** 4,
+      )
+    })
+  }
+  patch(1.1, 0.031, 0.0688, shadeKit)
+  patch(0.98, 0.0275, 0.0698, primary)
+  for (const offset of [-0.006, 0.008]) {
+    part.strip(2, 8, offset < 0 ? ivory : secondary, (u, j) =>
+      point(
+        (u - 0.5) * 0.72,
+        offset + 0.017 * (Math.abs(2 * u - 1) - 0.5) + 0.005 * j,
+        0.0707 - 0.0005 * (2 * u - 1) ** 4,
+      ),
+    )
+  }
+  // Oppose the thumb across the fingers. A separate distal shell rides above
+  // a soft leather joint so the tip rounds off as it wraps the barrel.
+  const thumb = [
+    [-0.92, 0.018, 0.042],
+    [-1.25, 0.024, 0.05],
+    [-1.68, 0.018, 0.054],
+    [-2.09, 0.007, 0.056],
+    [-2.45, -0.002, 0.057],
+    [-2.72, -0.015, 0.057],
+  ]
   part.pipe(
-    secondary,
-    [
-      [sign * 0.071, 0.017, -0.013],
-      [sign * 0.071, -0.011, 0],
-      [sign * 0.071, 0.014, 0.014],
-    ],
-    0.0031,
-  )
-  part.pipe(
-    ivory,
-    [
-      [-sign * 0.022, 0.019, 0.04],
-      [-sign * 0.043, 0.014, 0.036],
-      [-sign * 0.054, 0.002, 0.004],
-      [-sign * 0.046, -0.031, -0.014],
-    ],
-    0.019,
+    lining,
+    thumb.map(([a, y, r]) => point(a, y * sign, r).slice(0, 3)),
+    0.016,
     8,
+  )
+  pad(-1.84, -1.08, 0.021 * sign, 0.017, 0.073, ivory, 0.002 * sign, 6)
+  pad(-2.72, -1.85, 0.0005 * sign, 0.016, 0.073, ivory, 0.03 * sign, 7)
+  const [tx, ty, tz] = point(-2.7, -0.014 * sign, 0.057)
+  part.oval(ivory, tx, ty, tz, 0.016, 0.016, 0.016, 8, 5)
+  part.strip(2, 5, secondary, (u, j) =>
+    point(-1.73 + u * 0.54, 0.026 * sign + j * 0.003, 0.0736 - 0.002 * (2 * u - 1) ** 4),
+  )
+  part.strip(2, 5, shadeKit, (u, j) =>
+    point(-2.61 + u * 0.64, sign * (-0.011 + u * 0.025) + j * 0.003, 0.0737 - 0.001 * (2 * u - 1) ** 4),
   )
 }
 
@@ -1504,7 +1650,7 @@ function arms(root, kit, sign) {
     if (low) hand.oval(skin, 0, h, 0, 0.042, 0.072, 0.031, n, 5)
     else bareHand(hand, skin, sign, fingers)
   }
-  const palm = merged ? null : c.mesh('hand', root)
+  const palm = merged ? null : c.mesh('hand', root, padded ? leather : cloth)
   if (official && sign === 1) {
     if (!low) fingers.mesh('open fingers', palm)
     const index = new Part()
@@ -1523,178 +1669,273 @@ function arms(root, kit, sign) {
   return [a.mesh('sleeve', root), b.mesh('forearm', root), palm]
 }
 
-function willowPrint(part, sections, secondary, hand) {
-  if (typeof document === 'undefined') return cloth
+// One atlas for both faces of the bat and the knurled rubber grip. The face
+// and spine are mapped directly onto the timber, without a second skin.
+function willowPrint({ secondary }) {
+  if (typeof document === 'undefined') return null
   const canvas = document.createElement('canvas')
   canvas.width = 256
-  canvas.height = 1024
+  canvas.height = 2048
   const c = canvas.getContext('2d')
   c.fillStyle = '#fff'
-  c.fillRect(0, 0, 256, 1024)
-  // The upper-left texel stays white for the rubber grip and toe protector.
-  const wood = c.createLinearGradient(20, 0, 226, 0)
-  wood.addColorStop(0, '#dab784')
-  wood.addColorStop(0.46, '#f9e6b5')
-  wood.addColorStop(1, '#e9c890')
-  c.fillStyle = wood
-  c.fillRect(12, 12, 232, 1012)
-  for (let i = 0; i < 37; i++) {
-    c.strokeStyle = i % 4 ? '#f7efc83f' : '#99653169'
-    c.lineWidth = i % 4 ? 0.8 : 1.65
-    const x = i * 6 + 22 + Math.sin(i * 7) * 2
-    c.beginPath()
-    c.moveTo(x, 8)
-    c.bezierCurveTo(x + 7, 300, x + 1, 590, x - 3, 1024)
-    c.stroke()
+  c.fillRect(0, 0, 256, 2048)
+  let state = 109
+  const rand = () => {
+    state = (Math.imul(1664525, state) + 1013904223) >>> 0
+    return state / 4294967296
   }
-  c.beginPath()
-  c.moveTo(38, 12)
-  c.lineTo(128, 212)
-  c.lineTo(218, 12)
-  c.fillStyle = '#b476472d'
-  c.fill()
-  c.fillStyle = '#132132'
-  c.beginPath()
-  c.moveTo(28, 54)
-  c.lineTo(228, 85)
-  c.lineTo(228, 379)
-  c.lineTo(28, 444)
-  c.closePath()
-  c.fill()
-  c.save()
-  c.transform(1, -0.32, 0, 1, 0, 102)
-  c.fillStyle = secondary
-  c.fillRect(28, 6, 200, 17)
-  c.fillRect(28, 304, 200, 12)
-  c.fillStyle = '#fff'
-  c.fillRect(28, 323, 200, 10)
-  c.textAlign = 'center'
-  c.font = '900 italic 152px sans-serif'
-  c.fillText('NF', 126, 210, 178)
-  c.font = 'bold 25px sans-serif'
-  c.fillText('NIGHTFALL', 129, 254, 165)
-  c.restore()
-  c.fillStyle = '#132132'
-  c.fillRect(28, 865, 200, 65)
-  c.fillStyle = secondary
-  c.fillRect(28, 937, 200, 14)
-  c.fillStyle = '#eee7d9'
-  c.font = 'bold 33px sans-serif'
-  c.textAlign = 'center'
-  c.fillText('01 / PRO', 128, 909)
-  part.uvs.fill(0.0039)
-  for (const face of [-1, 1]) {
-    const start = part.uvs.length
-    part.strip(22, 8, '#ffffff', (u, j) => {
-      const x = (u - 0.5) * 0.1 * face,
-        y = -0.716 + (0.539 * j) / 21
-      const [, depth] = section(sections, y)
-      const z = face === -1 ? -0.0174 : depth * (1 - (0.415 * Math.abs(x)) / 0.054) + 0.001
-      return [x, y, z]
-    })
-    for (let i = start; i < part.uvs.length; i += 2) {
-      part.uvs[i] = 0.091 + 0.818 * (hand === -1 ? 1 - part.uvs[i] : part.uvs[i])
-      part.uvs[i + 1] = 0.967 * part.uvs[i + 1]
+  const panel = (color, ...xy) => {
+    c.fillStyle = color
+    c.beginPath()
+    c.moveTo(xy[0], xy[1])
+    for (let i = 2; i < xy.length; i += 2) c.lineTo(xy[i], xy[i + 1])
+    c.closePath()
+    c.fill()
+  }
+  const label = (s, y, size, width, color = '#fff9eb') => {
+    c.fillStyle = color
+    c.font = '900 ' + size + 'px sans-serif'
+    c.textAlign = 'center'
+    c.fillText(s, 128, y, width)
+  }
+  const ink = '#101b30',
+    white = '#fff7de',
+    brass = '#daa454'
+  for (let face = 0; face < 2; face++) {
+    c.save()
+    c.translate(0, 896 * face)
+    const wood = c.createLinearGradient(8, 0, 248, 0)
+    for (const [u, color] of [
+      [0, '#c59e66'],
+      [0.14, '#edc88e'],
+      [0.49, '#f9dfad'],
+      [0.65, '#f4d9a3'],
+      [0.91, '#e8c289'],
+      [1, '#bf965d'],
+    ])
+      wood.addColorStop(u, color)
+    c.fillStyle = wood
+    c.fillRect(0, 0, 256, 896)
+    // Long growth rings, shorter split fibres and worn spots on the toe.
+    c.save()
+    c.beginPath()
+    c.rect(0, 0, 256, 896)
+    c.clip()
+    for (let i = 0; i < 220; i++) {
+      const x = i * 1.15 + rand() * 3
+      const ring = i % 20 === 0
+      c.strokeStyle = ring ? '#8d583a62' : i % 2 ? '#81451113' : '#fff8d134'
+      c.lineWidth = ring ? 0.9 + rand() : 0.4 + rand() * 0.74
+      c.beginPath()
+      c.moveTo(x, 0)
+      c.bezierCurveTo(x + 6 + rand() * 4, 266, x - 4 + rand() * 4, 550, x + 8, 900)
+      c.stroke()
     }
+    for (let i = 0; i < 2600; i++) {
+      c.fillStyle = rand() > 0.5 ? '#fff8d536' : '#92532122'
+      c.fillRect(rand() * 256, rand() * 896, 0.4 + rand(), rand() * 11)
+    }
+    if (!face)
+      for (let i = 0; i < 155; i++) {
+        const x = 128 + 64 * (rand() + rand() - 1),
+          y = 575 + 100 * (rand() + rand() - 1)
+        c.strokeStyle = rand() < 0.5 ? '#80512928' : '#fff7e161'
+        c.beginPath()
+        c.moveTo(x, y)
+        c.lineTo(x + rand() * 8 - 4, y + rand() * 5 - 2)
+        c.stroke()
+      }
+    c.restore()
+    // Cane splice and its thin glue lines continue into the shoulders.
+    panel('#75422491', 89, 0, 167, 0, 128, 173)
+    panel('#e5b877', 93, 0, 163, 0, 128, 152)
+    panel('#fff1c6', 102, 0, 106, 0, 128, 140)
+    panel('#855c31', 142, 0, 145, 0, 128, 142)
+    if (face) {
+      panel(ink, 32, 63, 128, 108, 224, 63, 222, 414, 128, 605, 34, 414)
+      panel(secondary, 34, 79, 128, 122, 222, 79, 222, 95, 128, 138, 34, 95)
+      for (let j = 0; j < 17; j++) {
+        const y = j * 12 + 218
+        panel('#e1e8ee26', 35, y, 128, y + 69, 221, y, 221, y + 3, 128, y + 72, 35, y + 3)
+      }
+      panel(secondary, 34, 335, 128, 443, 222, 335, 222, 357, 128, 495, 34, 357)
+      panel(white, 35, 371, 128, 508, 221, 371, 221, 378, 128, 529, 35, 378)
+      panel(brass, 64, 463, 128, 537, 192, 463, 128, 567)
+    } else {
+      panel(ink, 30, 127, 226, 70, 226, 295, 30, 352)
+      panel(secondary, 30, 91, 226, 58, 226, 80, 30, 137)
+      panel(brass, 30, 359, 226, 302, 226, 307, 30, 364)
+      for (let i = 0; i < 16; i++) {
+        const x = 30 + i * 12
+        panel('#3a546a53', x, 148, x + 9, 145, x + 1, 298, x - 4, 299)
+      }
+      panel(secondary, 30, 328, 226, 274, 226, 284, 30, 339)
+      panel(white, 31, 348, 225, 292, 225, 296, 31, 352)
+    }
+    // A matched pair of cut letterforms, with a narrow metallic outline.
+    c.save()
+    c.translate(128, face ? 234 : 206)
+    c.transform(1, face ? 0 : -0.18, -0.16, 1, 0, 0)
+    panel(white, -81, -54, -49, -54, -17, 2, -17, -54, 8, -54, 8, 52, -22, 52, -56, -6, -56, 52, -81, 52)
+    panel(white, 16, -54, 84, -54, 84, -31, 44, -31, 44, -12, 78, -12, 78, 11, 44, 11, 44, 52, 16, 52)
+    panel(secondary, 52, 19, 78, 19, 52, 49)
+    c.restore()
+    c.save()
+    if (!face) c.transform(1, -0.18, 0, 1, 0, 23)
+    label('N I G H T F A L L', face ? 325 : 283, 21, 156)
+    c.restore()
+    if (face) {
+      panel(ink, 61, 727, 195, 727, 195, 813, 61, 813)
+      label('01', 779, 57, 100)
+      label('P R O   S E R I E S', 801, 12, 114, secondary)
+    } else {
+      panel(ink, 41, 773, 215, 773, 215, 827, 41, 827)
+      panel(secondary, 41, 830, 215, 830, 215, 837, 41, 837)
+      label('NF   /   01   PRO', 810, 28, 146)
+    }
+    for (let i = 0; i < 380; i++) {
+      c.fillStyle = rand() > 0.5 ? '#7337112e' : '#60411c1c'
+      c.fillRect(rand() * 256, 886 - rand() ** 2 * 44, 1 + rand(), rand() * 6)
+    }
+    c.restore()
+  }
+  // The remaining atlas area is sampled only by the handle. Its open seam
+  // lies on the back, avoiding the UV join through the embossed diamonds.
+  c.fillStyle = '#243047'
+  c.fillRect(0, 1792, 256, 226)
+  for (let y = 1792; y < 2017; y += 6) {
+    for (let x = -6; x < 258; x += 12) {
+      panel('#111b2c', x, y, x + 6, y + 2, x + 12, y, x + 6, y + 5)
+      panel('#8293a5', x, y, x + 6, y + 1, x + 12, y, x + 6, y + 2)
+    }
+  }
+  for (const y of [1799, 1826, 1974, 1999]) {
+    c.fillStyle = secondary
+    c.fillRect(0, y, 256, 10)
+    c.fillStyle = '#f8f3df'
+    c.fillRect(0, y + 11, 256, 2)
   }
   const map = new T.CanvasTexture(canvas)
   map.colorSpace = T.SRGBColorSpace
   map.anisotropy = 4
-  return new T.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.51 })
+  return map
 }
 
 function blade(root, kit) {
   const a = new Part(),
-    wood = '#f4d395',
-    dark = '#182844',
-    s = kit.secondary
-  // Flat striking face (-Z), rounded edges, pronounced spine on the back.
+    map = kit.low ? null : willowPrint(kit)
+  // Local -Z is the striking face. The bat markers remain on the central
+  // Y axis. The toe curves up from -736 mm and the face is 108 mm wide.
+  // Rows are height, half width, spine depth, edge depth and face depth.
   const sections = [
-    [-0.73, 0.05, 0.013],
-    [-0.715, 0.054, 0.018],
-    [-0.62, 0.054, 0.024],
-    [-0.54, 0.054, 0.032],
-    [-0.242, 0.054, 0.024],
-    [-0.171, 0.053, 0.018],
-    [-0.146, 0.018, 0.014],
+    [-0.736, 0.018, 0, 0, 0],
+    [-0.7359, 0.018, 0.003, 0.002, 0.003],
+    [-0.735, 0.035, 0.011, 0.008, 0.015],
+    [-0.732, 0.046, 0.013, 0.008, 0.017],
+    [-0.726, 0.051, 0.014, 0.009, 0.017],
+    [-0.72, 0.053, 0.015, 0.009, 0.017],
+    [-0.717, 0.0535, 0.0155, 0.0095, 0.017],
+    [-0.703, 0.054, 0.018, 0.011, 0.017],
+    [-0.667, 0.054, 0.026, 0.014, 0.017],
+    [-0.604, 0.054, 0.04, 0.018, 0.017],
+    [-0.539, 0.054, 0.045, 0.019, 0.017],
+    [-0.475, 0.054, 0.044, 0.018, 0.017],
+    [-0.359, 0.054, 0.039, 0.016, 0.017],
+    [-0.277, 0.054, 0.031, 0.014, 0.017],
+    [-0.212, 0.054, 0.025, 0.011, 0.017],
+    [-0.183, 0.0538, 0.021, 0.009, 0.017],
+    [-0.175, 0.053, 0.02, 0.009, 0.017],
+    [-0.168, 0.048, 0.019, 0.009, 0.017],
+    [-0.158, 0.032, 0.017, 0.008, 0.017],
+    [-0.148, 0.019, 0.016, 0.007, 0.015],
+    [-0.143, 0.015, 0.015, 0.004, 0.015],
   ]
-  const profile = [
-    [-1, -0.7],
-    [-0.94, -1],
-    [0.94, -1],
-    [1, -0.7],
-    [1, 0.48],
-    [0.84, 0.64],
-    [0, 1],
-    [-0.84, 0.64],
-    [-1, 0.48],
-  ].reverse()
-  a.strip(
-    sections.length,
-    profile.length,
-    wood,
-    (t, j) => {
-      const [y, rx, rz] = sections[j],
-        [x, z] = profile[Math.round(t * profile.length)]
-      return [x * rx, y, z < 0 ? z * 0.017 : z * rz, z < 0 ? 1 : 0.85]
-    },
-    true,
+  const front = [-1, -0.992, -0.962, -0.92, -0.53, 0, 0.53, 0.92, 0.962, 0.992, 1]
+  const rear = [-1, -0.989, -0.947, -0.82, -0.54, -0.28, -0.105, 0, 0.105, 0.28, 0.54, 0.82, 0.947, 0.989, 1]
+  const shape = kit.low ? [-1, -0.94, 0, 0.94, 1] : null
+  const wood = map ? '#ffffff' : '#f4d395'
+  const dark = '#15243a'
+  for (const face of [-1, 1]) {
+    const columns = shape ?? (face === 1 ? rear : front)
+    // Split the adjacent surfaces at the rubber edge. Both use the same
+    // profile at the join, but share neither texture coordinates nor normals.
+    const guardEnd = 5
+    const surface = (u, j, guard) => {
+      const [y, width, spine, edge, depth] = sections[j]
+      const f = columns[Math.round(u * (columns.length - 1))]
+      const r = Math.abs(f),
+        x = f * width * face
+      // Plane the shoulders into a rounded centre ridge on the back, leaving
+      // a narrow rolled bevel on the edge and a level hitting surface.
+      let z
+      if (face < 0) z = -depth * (r === 1 ? 0 : r > 0.98 ? 0.76 : r > 0.95 ? 0.95 : 1)
+      else {
+        const ridge = (spine - edge) * Math.max(0, 1 - r / 0.95) ** 1.48
+        z = r === 1 ? 0 : r > 0.98 ? edge * 0.76 : edge + ridge
+      }
+      return [x, y, z, guard ? 0.72 + j * 0.055 : 1 - 0.12 * r ** 12]
+    }
+    const guardStart = a.uvs.length
+    a.strip(guardEnd + 1, columns.length - 1, dark, (u, j) => surface(u, j, true))
+    a.uvs.fill(0.0039, guardStart)
+    const start = a.uvs.length
+    a.strip(sections.length - guardEnd, columns.length - 1, wood, (u, j) => surface(u, guardEnd + j, false))
+    for (let i = start; i < a.uvs.length; i += 2) {
+      const vertex = (i / 2) * 3
+      const x = a.positions[vertex],
+        y = a.positions[vertex + 1]
+      a.uvs[i] = 0.5 + kit.hand * face * x * 8.48
+      a.uvs[i + 1] = 1 - ((face === 1 ? 896 : 0) + 8 + (-y - 0.143) * 1510) / 2048
+    }
+  }
+  const gripStart = a.uvs.length
+  const grip = [
+    [-0.151, 0.015],
+    [-0.148, 0.02],
+    [-0.146, 0.019],
+    [-0.144, 0.018],
+    [-0.131, 0.0186],
+    [-0.124, 0.0177],
+    [-0.053, 0.0175],
+    [0.048, 0.0172],
+    [0.108, 0.0176],
+    [0.13, 0.018],
+    [0.137, 0.0194],
+    [0.146, 0.0194],
+    [0.15, 0.017],
+    [0.151, 0],
+  ]
+  a.strip(grip.length, kit.low ? 7 : 16, map ? '#ffffff' : dark, (u, j) => {
+    const [y, r] = grip[j]
+    return [r * Math.sin(TAU * u), y, r * Math.cos(TAU * u), j === 0 || j === grip.length - 1 ? 0.67 : 1]
+  })
+  for (let i = gripStart; i < a.uvs.length; i += 2) {
+    const y = a.positions[(i / 2) * 3 + 1]
+    a.uvs[i] = kit.hand === -1 ? 1 - a.uvs[i] : a.uvs[i]
+    a.uvs[i + 1] = 1 - (1797 + (0.151 - y) * 701) / 2048
+  }
+  const first = a.uvs.length
+  a.loft(
+    kit.secondary,
+    [
+      [-0.15, 0.0193, 0.0193],
+      [-0.147, 0.0203, 0.0203],
+    ],
+    14,
   )
   a.loft(
     dark,
     [
-      [-0.736, 0, 0],
-      [-0.735, 0.061, 0.021],
-      [-0.718, 0.061, 0.021],
-    ],
-    12,
-  )
-  a.loft(
-    '#493132',
-    [
-      [-0.163, 0.017, 0.017],
-      [0.147, 0.016, 0.016],
+      [0.143, 0.0199, 0.0199],
+      [0.148, 0.0198, 0.0198],
+      [0.151, 0.016, 0.016],
       [0.152, 0, 0],
     ],
-    10,
+    16,
   )
-  a.loft(
-    s,
-    [
-      [-0.155, 0.018, 0.018],
-      [-0.12, 0.018, 0.018],
-    ],
-    10,
-  )
-  a.loft(
-    s,
-    [
-      [0.105, 0.018, 0.018],
-      [0.143, 0.018, 0.018],
-    ],
-    10,
-  )
-  if (!kit.low) {
-    for (let i = 0; i < 4; i++) {
-      a.loft(
-        ivory,
-        [
-          [0.11 + 0.009 * i, 0.0186, 0.0186],
-          [0.113 + 0.009 * i, 0.0186, 0.0186],
-        ],
-        10,
-      )
-      a.loft(
-        dark,
-        [
-          [-0.148 + 0.008 * i, 0.0185, 0.0185],
-          [-0.145 + 0.008 * i, 0.0185, 0.0185],
-        ],
-        10,
-      )
-    }
-  }
-  return a.mesh('willow', root, kit.low ? cloth : willowPrint(a, sections, s, kit.hand))
+  a.uvs.fill(0.0039, first)
+  const material = map ? new T.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.48 }) : cloth
+  return a.mesh('willow', root, material)
 }
 
 export function model({ role, primary, secondary, name, team, number, skin, detail, hand = 1 }) {

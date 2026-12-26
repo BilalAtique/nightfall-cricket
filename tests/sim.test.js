@@ -691,3 +691,79 @@ test('CPU plays for a winning single or a necessary six, even with nine wickets 
     assert.deepEqual(pick(7, 4), pick(7, 4))
   }
 })
+
+test('a full ball rewards the aligned cover or on-drive, with no step in power across middle stump', () => {
+  for (const hand of [1, -1]) {
+    const drive = (line, aim, loft = false) =>
+      resolveShot({
+        delivery: makeDelivery({ ...stock, hand, line: hand * line }),
+        timing: 0,
+        aim: hand * aim,
+        loft,
+        fielders: [],
+      })
+    for (const side of [1, -1]) {
+      const aligned = drive(side * 0.44, side * 0.77)
+      const dragged = drive(side * 0.44, -side * 0.77)
+      assert.ok(aligned.quality > 0.98 && aligned.speed > dragged.speed * 1.25)
+      assert.equal(aligned.boundary, 'Four')
+      assert.notEqual(drive(side * 0.44, -side * 1.1, true).boundary, 'Six')
+    }
+    near(drive(-0.001, 0.85, true).quality, drive(0.001, 0.85, true).quality, 0.001)
+  }
+})
+
+test('a back-foot cut needs width and a pull needs room to turn through the leg side', () => {
+  for (const hand of [1, -1]) {
+    const swing = (line, type, aim) =>
+      resolveShot({
+        delivery: makeDelivery({ ...stock, hand, length: 0, line: line * hand }),
+        timing: 0,
+        aim: aim * hand,
+        type,
+        loft: true,
+        fielders: [],
+      })
+    const cut = swing(0.42, 'cut', 1.2)
+    const pull = swing(0, 'pull', -1.2)
+    assert.equal(cut.boundary, 'Six')
+    assert.equal(pull.boundary, 'Six')
+    assert.ok(cut.speed > swing(0, 'cut', 1.2).speed * 1.2)
+    assert.ok(pull.speed > swing(0.45, 'pull', -1.2).speed * 1.2)
+    assert.ok(cut.speed > swing(0.42, 'drive', 1.2).speed)
+    assert.ok(hand * cut.aim > 1 && hand * pull.aim < -1)
+  }
+})
+
+test('at full stretch even perfectly timed cuts and pulls lose enough power to land inside the rope', () => {
+  for (const hand of [1, -1]) {
+    for (const [type, line, aim] of [
+      ['cut', 0.97, 1.24],
+      ['pull', -0.84, -1.25],
+    ]) {
+      for (let seed = 1; seed <= 24; seed++) {
+        const delivery = makeDelivery({ ...stock, seed, speed: 160, hand, line: hand * line, length: 0 })
+        const hit = resolveShot({ delivery, type, timing: 0, aim: aim * hand, loft: true, fielders: [] })
+        assert.equal(hit.timingLabel, 'Perfect')
+        assert.ok(hit.hit && hit.legal && hit.landedAt > 0)
+        assert.notEqual(hit.boundary, 'Six')
+      }
+    }
+  }
+})
+
+test('the toe digs out a yorker on a lower trajectory than a full ball', () => {
+  for (let seed = 1; seed <= 24; seed++) {
+    const drive = (length) => {
+      const delivery = makeDelivery({ ...stock, seed, length, speed: 160 })
+      return resolveShot({ delivery, timing: 0, loft: true, fielders: [] })
+    }
+    const full = drive(5.5)
+    const yorker = drive(8.5)
+    assert.equal(full.boundary, 'Six')
+    assert.notEqual(yorker.boundary, 'Six')
+    assert.equal(yorker.timingLabel, full.timingLabel)
+    assert.ok(yorker.speed < full.speed * 0.8)
+    assert.ok(yorker.at(0.3).y < full.at(0.3).y * 0.65)
+  }
+})

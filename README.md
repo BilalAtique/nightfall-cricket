@@ -1,4 +1,4 @@
-# Nightfall Cricket 1.1
+# Nightfall Cricket 1.2
 
 An original offline 3D cricket game for Android, with a standalone desktop edition. Six fictional teams play at Crescent Oval, Willow Park and Harbour End. Each venue has daylight and floodlit conditions. No accounts, ads, network permissions or downloads after installation.
 
@@ -6,7 +6,7 @@ An original offline 3D cricket game for Android, with a standalone desktop editi
 
 Install **Nightfall-Cricket.apk** on Android and hold the phone sideways. The APK is a local debug-signed build. It targets Android 15 and declares Android 8 as the minimum. It needs an up-to-date Android System WebView with hardware-accelerated WebGL 2. If the game feels slow, select **Settings → Graphics → Smooth**. Use **Detail** on faster devices.
 
-If version 1.0 is already installed from the same build machine, install 1.1 over it to keep the local save. Uninstalling erases saved games and records. Existing saves receive the original ground and a balanced pitch. Only deliveries played in 1.1 can appear in highlights.
+If version 1.0 or 1.1 is already installed from the same build machine, install 1.2 over it to keep the local save. Uninstalling erases saved games and records. Highlights saved in 1.1 keep the original shot physics. Version 1.0 did not save highlights.
 
 On desktop, open the standalone **index.html** in Chrome. Art, fonts, sound and code are embedded. Local file saves depend on browser storage permissions. The Android and desktop editions keep separate records.
 
@@ -15,13 +15,15 @@ On desktop, open the standalone **index.html** in Chrome. Art, fonts, sound and 
 - **Chase** sets a target. The default is 17 runs in 12 balls. Club, Pro and Elite require 8, 10 and 12 runs per over respectively, plus one run to win.
 - **Match** gives you both innings. Choose who bats first or call the toss. Play 1, 2, 5, 10 or 20 overs per side.
 - **Cup** is a six-team league. Each round simulates two other fixtures ball by ball. Points and net run rate decide the top two. A tied final goes to a one-over, two-wicket decider.
-- **Practice** lets you switch hands and drill a particular delivery. Wickets do not end practice. Your saved match stays intact.
+- **Practice** lets you switch hands and drill a particular delivery. Tap **Repeat** to face the same ball with the same field and try another stroke. Each attempt counts in practice. Wickets do not end practice. Your saved match stays intact.
 
 Tap the ground or lighting on the setup screen to change it. Balanced gives even bounce. Green promotes seam movement. Dry gives spinners more grip. The pitch accumulates wear at actual landing positions. Handedness changes the off side, the stroke and the field. LHB marks a left-hander on strike.
 
 ### Batting
 
 Drag the circular map to aim between the white fielders. Aim straight against full deliveries and square against short ones. Tap **Auto shot** to override the suggested drive, cut, pull or sweep. Press **Ready**. Tap **Ground**, **Loft** or **Block** as the marker enters green. The marker accounts for the time your bat takes to arrive. You can also swipe across the field, lifting your finger in green. A longer swipe lofts the ball.
+
+Watch the bat rise from guard during the run-up. Step forward into a full ball, rock back to cut a short ball outside off or pull a short ball on the body. The batter moves automatically for the selected stroke. A low sweep drops to one knee. A high ball forces the batter to stand up. Cramped cuts, overstretched shots and toe contacts lose power.
 
 Against a spinner, tap **Step out** to advance before hitting. You meet the ball earlier and can drive harder. If you miss, the keeper may stump you. Tap the button again before the run-up to stay at home.
 
@@ -38,6 +40,8 @@ Open the field control for presets or drag any of the nine white markers. Tap **
 ### Watch the match
 
 Tap the score for batting, bowling, partnerships and fall of wickets. Switch innings with the tabs and scroll the table to see all players. Tap **Wagon wheel** to cycle through the pitch map and run graph. Extras off illegal deliveries increase the score without advancing the over.
+
+After any attempted stroke, tap **Bat cam** for a paused view at the batting plane. Use the arrows to step 1/120 second, drag the slider back to see the pickup or tap **Path** to toggle the trace of the blade. Cycle **Side → Front → Behind → Blade** to inspect the grip, footwork and contact. Playback pauses again at the ball and at the end of the stroke. Tap **Done** to return to the result.
 
 After each delivery, tap **Replay**. Scrub the slider, cycle the camera from Side to End on, Aerial and Crease, or change playback speed. **Tracking** shows the ball path with an optional side view. A dashed line after impact is a projection. LBW checks explain the decision. **Run check** and **Stump check** let you step through the crease decision a frame at a time. These tools do not change the score.
 

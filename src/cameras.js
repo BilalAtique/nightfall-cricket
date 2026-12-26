@@ -25,6 +25,28 @@ export function cameraFor(g, u, pos, signal, from, to, head) {
     to.set(target.x + hand * 0.44, 1.14 - 0.13 * t, target.z)
     return 20 + 11 * smooth(t)
   }
+  // Keep the striker and crease fixed while comparing frames of a shot.
+  if (g.technique) {
+    const z = 9.05 - (g.d.advance || 0)
+    if (angle === 'blade') {
+      // Hold the point of impact for individual frames. Widen to show the
+      // feet and hands as the player scrubs away from the ball.
+      const c = g.d.contact
+      const wide = smooth((Math.abs(u) - 0.026) / 0.17)
+      to.set(mix(c.x, -0.05 * hand, wide), mix(c.y + 0.055, 0.95, wide), mix(c.z, z, wide))
+      from.set(
+        to.x + hand * mix(1.18, 3.69, wide),
+        to.y + mix(0.29, 0.38, wide),
+        to.z - mix(1.43, 3.42, wide),
+      )
+      return mix(24, 36.4, wide)
+    }
+    if (angle === 'front') from.set(0.57 * hand, 1.09, z - 5.13)
+    else if (angle === 'behind') from.set(2.46 * hand, 1.65, z + 4.42)
+    else from.set(4.94 * hand, 1.27, z - 0.79)
+    to.set(-0.05 * hand, 0.95, z)
+    return 36.4
+  }
   let fov = 41
   if (replay) {
     const q = clamp((g.time + 0.26) / 1.2)
@@ -43,9 +65,9 @@ export function cameraFor(g, u, pos, signal, from, to, head) {
       to.set(pos.x * 0.83 * f, 0, focus)
       return 66
     } else {
-      from.set((4.8 - q * 0.77) * hand, 1.37, 6.3 + q * 2.5 - (g.d.advance || 0))
-      to.set(0, 0.79, 8.62 - (g.d.advance || 0))
-      fov = 35
+      from.set((5.17 - q * 0.48) * hand, 1.37, 6.3 + q * 2.5 - (g.d.advance || 0))
+      to.set(0, 0.93, 8.78 - (g.d.advance || 0))
+      fov = 38
     }
   } else if (batting && prefs.camera === 'helmet' && u < 0.105) {
     // Hold the horizon during the run-up. Pick up the drop in the last
@@ -67,9 +89,15 @@ export function cameraFor(g, u, pos, signal, from, to, head) {
     )
     fov = 62 + follow * 10
   } else if (batting && !endOn) {
-    from.set((high ? 0.38 : 1.12) * hand, high ? 4.32 : 2.53, high ? 20.2 : 17.24)
-    to.set(0.03, high ? -0.15 : 0.45, 0.3)
-    fov = high ? 38 : 39.8
+    if (high) {
+      from.set(0.38 * hand, 4.32, 20.2)
+      to.set(0.03, -0.15, 0.3)
+      fov = 38
+    } else {
+      from.set(2.48 * hand, 1.94, 13.97)
+      to.set(-0.46 * hand, 0.19, 1.7)
+      fov = 42
+    }
   } else {
     const push = smooth((g.time + 1.42) / 1.86)
     from.set(mix(1.48, -0.45, push), mix(7.6, 7.26, push), -39.8)
