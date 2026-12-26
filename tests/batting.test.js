@@ -278,3 +278,37 @@ test('pace and slow spin settle on delivery time by the first replay frame', () 
     }
   }
 })
+
+test('pickup and shot selection inherit the motion of the blade and both wrists', () => {
+  const pace = makeDelivery({ seed: 7, style: 'pace', speed: 153, hand: 1 })
+  const spin = makeDelivery({ seed: 7, style: 'spin', speed: 71, hand: -1 })
+  const dt = 0.00001
+  for (const d of [pace, spin, stepOut(spin)]) {
+    const player = createPlayer({ role: 'batter', hand: d.hand })
+    player.root.scale.x = d.hand
+    const hands = player.root.children.filter((part) => part.name === 'hand')
+    const joints = [player.batTip, ...hands]
+    const start = d.advance ? -0.25 : -0.285
+    for (const timing of [null, -0.23, -0.085, 0, 0.025, 0.071]) {
+      const g = { d, shot: { type: 'drive', timing }, r: { hit: timing != null && Math.abs(timing) < 0.1 } }
+      const frame = (u) => {
+        sample(player, g, u)
+        return joints.map((part) => part.getWorldPosition(new Vector3()))
+      }
+      const cue = timing == null ? -0.145 : Math.max(start, timing - 0.145)
+      for (const time of [start, cue]) {
+        const before = frame(time - dt),
+          at = frame(time),
+          after = frame(time + dt)
+        for (let i = 0; i < joints.length; i++) {
+          const incoming = at[i].clone().sub(before[i])
+          const outgoing = after[i].clone().sub(at[i])
+          assert.ok(
+            incoming.distanceTo(outgoing) / dt < 0.06,
+            'velocity step at ' + time + ' for ' + d.style + ' joint ' + i,
+          )
+        }
+      }
+    }
+  }
+})

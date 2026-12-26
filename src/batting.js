@@ -11,6 +11,19 @@ function waitingLift(elapsed) {
   return hover * Math.sin(Math.PI * 0.5 * rise)
 }
 
+function pickup(time, start) {
+  // Accelerate from the raised guard, then coast to a stop if the
+  // player leaves the ball. Integrate a trapezoidal velocity profile.
+  const duration = -0.129 - start
+  const t = Math.min(duration, Math.max(0, time - start))
+  const ramp = 0.021
+  const rate = 0.16 / (duration - ramp)
+  const edge = Math.min(t, duration - t)
+  const travel = edge < ramp ? (edge * edge) / (2 * ramp) : edge - ramp / 2
+  const phase = t < duration / 2 ? rate * travel : 0.16 - rate * travel
+  return { phase, speed: rate * Math.min(1, edge / ramp) }
+}
+
 // Measure from the instant the ball reaches the striker. The live batter
 // doesn't know the chosen shot until the tap. A replay does, so both must
 // share the same pickup until that instant.
@@ -43,7 +56,6 @@ export function battingPose(g, u, scale, clock) {
   const swung = shot?.timing != null
   const delay = swung && !(r || g.pending)?.hit ? Math.max(-0.126, Math.min(0.145, shot.timing)) : 0
   const cue = swung ? Math.max(start, Math.min(-0.001, shot.timing - 0.145)) : Infinity
-  const pickup = (time) => 0.16 * clamp((time - start) / (-0.145 - start))
   const finish = (time) => clamp(0.45 + (time - delay) / 0.63)
   const opts = {
     ...shot,
@@ -72,12 +84,22 @@ export function battingPose(g, u, scale, clock) {
     const leave = recover == null ? 0.44 : recover
     const f = clamp(u / leave)
     if (f >= 0.32) return { z, action: 'guard', t: 0, opts: { ready: (1 - f) / 0.68 } }
-    return { z, action: 'shot', t: pickup(u) * (1 - smooth(f / 0.32)), opts: { contact: opts.contact } }
+    return {
+      z,
+      action: 'shot',
+      t: pickup(u, start).phase * (1 - smooth(f / 0.32)),
+      opts: { contact: opts.contact },
+    }
   }
   if (u < delay) {
-    const from = pickup(cue)
-    const fraction = clamp((u - cue) / (delay - cue))
-    return { z, action: 'shot', t: from + (0.45 - from) * fraction, opts }
+    const { phase, speed } = pickup(cue, start)
+    const duration = delay - cue
+    const fraction = clamp((u - cue) / duration)
+    // Inherit the velocity at the tap. Fade that correction early so
+    // the acceleration doesn't carry into the strike.
+    const correction = (speed * duration - (0.45 - phase)) * Math.max(0, 1 - fraction / 0.3) ** 2
+    const t = phase + fraction * (0.45 - phase + correction)
+    return { z, action: 'shot', t, opts }
   }
   if (u < delay + 0.5) return { z, action: 'shot', t: finish(u), opts }
   return { z, action: 'recover', t: clamp((u - delay - 0.5) / 0.72), opts: { ...opts, fromShot: 1 } }
