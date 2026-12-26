@@ -53,13 +53,26 @@ function keep(player, g, after) {
   const side = Math.tanh((glove.x - field[0].x) / 0.61)
   const x = mix(set.x, glove.x - 0.302 * side * scale, reach)
   const z = mix(set.z, glove.z + 0.63 * scale, reach)
-  const give = r.stumping ? 0 : clamp((after - r.fieldTime) / 0.22)
+  const give = clamp((after - r.duration) / 0.22)
+  const shuffle = {
+    x: (take.x - set.x) / scale - 0.302 * side,
+    z: (take.z - set.z) / scale + 0.63,
+    progress,
+  }
+  if (sweep) {
+    // The charge needs a second step forward to break the wicket.
+    const bails = r.at(r.duration)
+    shuffle.x = (bails.x - take.x) / scale - 0.302 * (Math.tanh(bails.x / 0.61) - Math.tanh(take.x / 0.61))
+    shuffle.z = (bails.z - take.z) / scale
+    shuffle.progress = clamp((after - r.fieldTime) / (r.duration - r.fieldTime))
+  }
   const pose = {
     action: 'catch',
     t: 0.17 + 0.43 * progress + 0.4 * give,
     opts: {
       height: mix(set.pose.opts.height, glove.y / scale - 0.45, reach),
       side: side * reach,
+      shuffle,
     },
   }
   const celebrate = r.wicket && after > r.duration + 0.09
@@ -405,7 +418,12 @@ export class World {
         !replay &&
         (r?.stumping ? after < 0.105 : after < 0.22 || !(r?.hit || r?.pad || r?.passedKeeper))
       )
-      if (keeper && (!r || after <= 0 || (r.fielderIndex === 0 && !r.throwTime && r.fieldPoint))) {
+      if (
+        keeper &&
+        (!r ||
+          after <= 0 ||
+          (r.fielderIndex === 0 && !r.throwTime && r.fieldPoint && (r.stumping || r.fieldTime < 0.6)))
+      ) {
         keep(player, g, after)
         return
       }
@@ -493,6 +511,10 @@ export class World {
             throwHeight: (r.throwHeight ?? 1.74) / player.root.scale.y,
             fieldAction: r.fieldAction,
           }
+          if (stretch > 0 && after < r.fieldTime - 0.11 && r.fieldTime > delay + 0.24) {
+            opts.from = { action: 'run', t: moving * 2.65 }
+            opts.blend = smooth((after - r.fieldTime + 0.24) / 0.13)
+          }
           if (r.throwTime && after > r.fieldTime) {
             const a = smooth((after - r.fieldTime) / (r.throwTime - r.fieldTime))
             const angle = Math.atan2(take.x, take.z - 10 * r.throwEnd)
@@ -527,7 +549,14 @@ export class World {
           yaw = runYaw + Math.atan2(Math.sin(facing - runYaw), Math.cos(facing - runYaw)) * plant
           action = 'catch'
           t = 0.6 * clamp((after - r.collectTime + 0.27) / 0.27)
-          opts = { height: glove.y / player.root.scale.y - 0.45 }
+          // The receiving foot stays planted as the gloves sweep across
+          // to the wicket. Convert the transfer into the receiver's frame.
+          const dx = (over.x - glove.x) / player.root.scale.x
+          opts = {
+            height: glove.y / player.root.scale.y - 0.45,
+            plantX: dx * Math.cos(facing),
+            plantZ: dx * Math.sin(facing),
+          }
           if (plant === 0) {
             action = 'run'
             t = after * 2.6
@@ -535,6 +564,14 @@ export class World {
             opts.from = { action: 'run', t: after * 2.6 }
             opts.blend = plant
           }
+        }
+        if (bowler && action === 'run') {
+          // Watch contact before breaking for a return or backing up.
+          const start = r.receiverIndex === j ? 0.05 : delay
+          const react = smooth((after - start) / 0.14)
+          const ready = Math.atan2(field[j].x, field[j].z - 9)
+          yaw = ready + Math.atan2(Math.sin(yaw - ready), Math.cos(yaw - ready)) * react
+          if (react < 1) opts = { from: { action: 'ready', t: clock + 0.3 }, blend: react }
         }
         if (action === 'throw' && after > r.throwTime + 0.53) action = 'idle'
         if (r.wicket && after > r.duration + 0.09) {
@@ -624,7 +661,8 @@ export class World {
     this.scatter(d, d.bounceTime <= d.contactTime ? time : -1)
     ball.visible =
       !(g.phase === 'result' && (this.signal(g) || r?.throwTime)) &&
-      !(r?.fielderIndex >= 0 && !r.throwTime && u > (r.stumping ? r.duration : r.fieldTime) + 0.03)
+      !(r?.fielderIndex > 0 && !r.throwTime && u > r.fieldTime + 0.03) &&
+      !(r?.fielderIndex === 0 && !r.throwTime && r.wicket && u > r.duration + 0.09)
     const rev = d.style === 'spin' ? 2 * Math.PI * 23 : 2 * Math.PI * 12
     ball.setWear(d.wear)
     const bowlingHand = this.field[1].hand

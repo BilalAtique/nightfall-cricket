@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Matrix4, Vector3 } from 'three'
+import { Matrix4, Triangle, Vector3 } from 'three'
 import { createPlayer, walkInOffset } from '../src/players.js'
 import { defaultField, makeDelivery, resolveShot, stepOut } from '../src/sim.js'
 import { World } from '../src/world.js'
@@ -834,5 +834,40 @@ test('the seam stays between the bowling fingers and the ball follows the wrist 
     const follow = palm.getWorldPosition(new Vector3())
     frame(0.4)
     assert.ok(follow.distanceTo(palm.getWorldPosition(new Vector3())) < 0.015)
+  }
+})
+
+test('the keeper catches with the surfaces of both gloves clear of the grass', () => {
+  const keeper = actor('keeper', 1, 1)
+  const gloves = keeper.root.children.filter((m) => m.name === 'hand')
+  assert.equal(gloves.length, 2)
+  const vertex = new Vector3()
+  const point = new Vector3()
+  const triangle = new Triangle()
+  for (const height of [0.036, 0.25, 0.8, 1.2, 2.4]) {
+    for (const t of [0.6, 0.75, 1]) {
+      keeper.pose('catch', t, { height: height - 0.45 })
+      for (const glove of gloves) {
+        const { index, attributes } = glove.geometry
+        assert.ok(index.count / 3 <= 1620)
+        const ball = glove.worldToLocal(keeper.hand.getWorldPosition(new Vector3()))
+        let closest = Infinity
+        for (let i = 0; i < attributes.position.count; i++) {
+          vertex.fromBufferAttribute(attributes.position, i).applyMatrix4(glove.matrixWorld)
+          assert.ok(vertex.y >= 0)
+        }
+        for (let i = 0; i < index.count; i += 3) {
+          triangle.setFromAttributeAndIndices(
+            attributes.position,
+            index.getX(i),
+            index.getX(i + 1),
+            index.getX(i + 2),
+          )
+          if (triangle.getArea() > 1e-12)
+            closest = Math.min(closest, triangle.closestPointToPoint(ball, point).distanceTo(ball))
+        }
+        assert.ok(Math.abs(closest - 0.036) < 0.004, 'glove surface at ' + closest)
+      }
+    }
   }
 })

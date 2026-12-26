@@ -1904,120 +1904,126 @@ function battingGlove(part, kit, sign) {
   }
 }
 
+// A wicketkeeping mitt is open to the ball. Rubber faces local -Z,
+// with a leather web from the thumb to the index finger.
 function keeperGlove(part, kit, sign) {
-  const { primary, secondary, shadeKit } = kit
-  const palm = sign === 1 ? 1.16 : -0.86
-  const point = (arc, y, r, light = 1) => [r * Math.sin(arc + palm), y, r * Math.cos(arc + palm), light]
-  const seam = '#7a8995',
-    lining = '#b9c4c7'
+  const grip = '#263748'
+  const trim = '#80929c'
+  const { primary, secondary } = kit
   part.loft(
-    lining,
+    ice,
     [
-      [-0.053, 0.017, 0.017],
-      [-0.052, 0.036, 0.035, 0, 0, 0.71],
-      [-0.045, 0.044, 0.044],
-      [0.045, 0.044, 0.044],
-      [0.052, 0.036, 0.035, 0, 0, 0.71],
-      [0.053, 0.017, 0.017],
+      [-0.063, 0.033, 0.027],
+      [-0.05, 0.045, 0.03],
+      [-0.018, 0.056, 0.033],
+      [0.024, 0.056, 0.025],
+      [0.041, 0.049, 0.017],
+      [0.046, 0, 0],
     ],
     16,
   )
-  // A softly rounded, trapezoidal foam block. Recess its ends into the soft
-  // leather underlay rather than cutting the finger pads straight across.
-  const pad = (a, b, y, half, radius, tint, skew = 0, n = 6) => {
-    part.strip(5, n, tint, (u, j) => {
-      const end = Math.abs(2 * u - 1) ** 8,
-        edge = (j - 2) / 2
-      const corner = 1 - 0.09 * end
-      const angle = a + (b - a) * (u + (0.5 - u) * 0.09 * edge ** 4)
-      const r = radius - 0.014 * edge ** 4 - 0.0135 * end
-      return point(
-        angle,
-        y + edge * corner * half + skew * (u - 0.5),
-        r,
-        0.99 - 0.27 * edge ** 4 - 0.18 * end,
-      )
-    })
-  }
+  part.loft(
+    primary,
+    [
+      [-0.063, 0.036, 0.031],
+      [-0.058, 0.044, 0.034],
+      [-0.044, 0.049, 0.033],
+    ],
+    14,
+  )
+  part.loft(
+    secondary,
+    [
+      [-0.049, 0.049, 0.034],
+      [-0.046, 0.05, 0.034],
+    ],
+    14,
+  )
+  // Rubber heel and soft finger stalls. The flared tips curl toward
+  // the pocket and have individual contrast caps and a welt.
+  part.oval(grip, 0, -0.002, -0.021, 0.055, 0.052, 0.014, 13, 7)
   for (let i = 0; i < 4; i++) {
-    const y = (i - 1.5) * 0.025 * sign,
-      small = i === 0,
-      radius = small ? 0.055 : 0.058,
-      shift = (i - 1) * 0.038
-    pad(0.73 + shift, 2.05 + shift, y, 0.012, radius, ivory, sign * 0.003, 8)
-    pad(2.06 + shift, 3.24 + shift, y + sign * 0.001, 0.0119, radius - 0.002, ivory, -sign * 0.002, 8)
-    pad(3.24 + shift, 3.91 + shift, y, 0.011, radius - 0.006, ice, -sign * 0.004, 4)
-    // Contrast the flex joint and leave a fine stitch line on the knuckle.
-    part.strip(2, 3, i === 3 ? secondary : shadeKit, (u, j) =>
-      point(
-        1.67 + shift - j * 0.072 + 0.033 * u,
-        y + 0.016 * (u - 0.5),
-        radius + 0.001 - 0.004 * (2 * u - 1) ** 4,
-      ),
+    const x = sign * (i - 1.5) * 0.027
+    const tip = x * 1.26
+    const length = [0.109, 0.119, 0.112, 0.094][i]
+    part.loft(
+      ivory,
+      [
+        [0.019, 0.014, 0.019, x],
+        [0.056, 0.015, 0.019, x * 1.11, -0.004],
+        [length - 0.017, 0.014, 0.017, tip, -0.021],
+        [length - 0.005, 0.013, 0.013, tip, -0.032],
+        [length, 0, 0, tip, -0.034],
+      ],
+      7,
     )
-    part.strip(2, 5, seam, (u, j) =>
-      point(
-        0.89 + shift + 0.96 * u,
-        y - 0.0076 + 0.001 * j + sign * 0.003 * (u - 0.5),
-        radius - 0.001 - 0.003 * (2 * u - 1) ** 4,
-      ),
+    part.loft(
+      grip,
+      [
+        [0.023, 0.014, 0.008, x, -0.019],
+        [0.058, 0.014, 0.009, x * 1.11, -0.021],
+        [length - 0.016, 0.014, 0.009, tip, -0.036],
+        [length - 0.006, 0.013, 0.012, tip, -0.039],
+        [length + 0.001, 0, 0, tip, -0.038],
+      ],
+      7,
     )
-    part.strip(2, 5, i === 3 ? secondary : ice, (u, j) =>
-      point(2.25 + shift + 0.775 * u, y + 0.004 + 0.002 * j, radius - 0.0016 - 0.002 * (2 * u - 1) ** 4),
+    part.pipe(
+      trim,
+      [
+        [x - 0.011, 0.046, -0.027],
+        [x, 0.047, -0.03],
+        [x + 0.011, 0.046, -0.027],
+      ],
+      0.0014,
+      5,
     )
+    part.oval(i === 0 ? secondary : primary, tip, length - 0.014, -0.01, 0.012, 0.011, 0.006, 7, 4)
   }
-  // Split metacarpal protection with a recessed leather badge. The chevron
-  // follows the rounded foam instead of floating on a flat rectangle.
-  pad(-1.31, 0.82, 0, 0.052, 0.0605, ice, 0, 11)
-  pad(-1.21, -0.71, 0, 0.046, 0.064, ivory, 0, 5)
-  pad(-0.68, 0.77, 0, 0.048, 0.067, ivory, 0, 10)
-  const patch = (width, height, radius, color) => {
-    part.strip(7, 8, color, (u, j) => {
-      const y = (j - 3) / 3
-      return point(
-        (u - 0.5) * width * (1 - 0.28 * y ** 4),
-        height * y,
-        radius - 0.001 * (y ** 4 + (2 * u - 1) ** 4),
-        1 - 0.16 * y ** 4,
-      )
+  part.loft(
+    ivory,
+    [
+      [-0.049, 0.008, 0.01, -sign * 0.032],
+      [-0.019, 0.021, 0.019, -sign * 0.05, -0.005],
+      [0.012, 0.019, 0.019, -sign * 0.068, -0.016],
+      [0.044, 0.017, 0.017, -sign * 0.081, -0.032],
+      [0.059, 0, 0, -sign * 0.082, -0.037],
+    ],
+    10,
+  )
+  part.oval(grip, -sign * 0.079, 0.037, -0.043, 0.017, 0.022, 0.011, 9, 5)
+  for (const side of [-1, 1]) {
+    part.strip(5, 6, side < 0 ? grip : ice, (u, j) => {
+      const k = side === sign ? 1 - u : u
+      const h = j / 4
+      return [
+        -sign * (0.044 + 0.036 * k) * (0.85 + 0.15 * h),
+        h * (0.096 - 0.053 * k),
+        -0.026 * h + side * 0.005 + 0.008 * Math.sin(PI * k),
+        0.68 + 0.32 * h,
+      ]
     })
   }
-  patch(1.1, 0.031, 0.0688, shadeKit)
-  patch(0.98, 0.0275, 0.0698, primary)
-  for (const offset of [-0.006, 0.008]) {
-    part.strip(2, 8, offset < 0 ? ivory : secondary, (u, j) =>
-      point(
-        (u - 0.5) * 0.72,
-        offset + 0.017 * (Math.abs(2 * u - 1) - 0.5) + 0.005 * j,
-        0.0707 - 0.0005 * (2 * u - 1) ** 4,
-      ),
-    )
-  }
-  // Oppose the thumb across the fingers. A separate distal shell rides above
-  // a soft leather joint so the tip rounds off as it wraps the barrel.
-  const thumb = [
-    [-0.92, 0.018, 0.042],
-    [-1.25, 0.024, 0.05],
-    [-1.68, 0.018, 0.054],
-    [-2.09, 0.007, 0.056],
-    [-2.45, -0.002, 0.057],
-    [-2.72, -0.015, 0.057],
-  ]
   part.pipe(
-    lining,
-    thumb.map(([a, y, r]) => point(a, y * sign, r).slice(0, 3)),
-    0.016,
-    8,
+    secondary,
+    [
+      [-sign * 0.08, 0.044, -0.029],
+      [-sign * 0.061, 0.062, -0.024],
+      [-sign * 0.046, 0.095, -0.027],
+    ],
+    0.003,
+    6,
   )
-  pad(-1.84, -1.08, 0.021 * sign, 0.017, 0.073, ivory, 0.002 * sign, 6)
-  pad(-2.72, -1.85, 0.0005 * sign, 0.016, 0.073, ivory, 0.03 * sign, 7)
-  const [tx, ty, tz] = point(-2.7, -0.014 * sign, 0.057)
-  part.oval(ivory, tx, ty, tz, 0.016, 0.016, 0.016, 8, 5)
-  part.strip(2, 5, secondary, (u, j) =>
-    point(-1.73 + u * 0.54, 0.026 * sign + j * 0.003, 0.0736 - 0.002 * (2 * u - 1) ** 4),
-  )
-  part.strip(2, 5, shadeKit, (u, j) =>
-    point(-2.61 + u * 0.64, sign * (-0.011 + u * 0.025) + j * 0.003, 0.0737 - 0.001 * (2 * u - 1) ** 4),
+  part.oval(primary, 0, -0.004, 0.026, 0.041, 0.032, 0.009, 11, 5)
+  part.pipe(
+    secondary,
+    [
+      [-0.021, 0.001, 0.034],
+      [0, -0.012, 0.035],
+      [0.021, 0.001, 0.034],
+    ],
+    0.004,
+    6,
   )
 }
 

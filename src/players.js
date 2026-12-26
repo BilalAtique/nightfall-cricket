@@ -1382,9 +1382,10 @@ function running(rig, t, { groundBat = 0, spin = false }) {
 // Both gloves arrive together, cushion the take and transfer it to the
 // throwing side. A wicketkeeper rises with the bounce instead of jumping
 // directly from a crouch to an outstretched standing pose.
+const mitt = new Object3D()
 function gathering(rig, role, t, opts, throwing) {
   const keeper = role === 'keeper'
-  const height = clamp((opts.height ?? 0.74) + 0.45, 0.036, 2.35)
+  const height = clamp((opts.height ?? 0.74) + 0.45, keeper ? 0.033 : 0.036, keeper ? 2.55 : 2.35)
   const throwingHeight = Number.isFinite(opts.throwHeight) ? clamp(opts.throwHeight, 0.7, 1.94) : 1.74
   const underarm = throwingHeight < 1.3
   const reaches = throwing ? 0.7 : t
@@ -1431,33 +1432,41 @@ function gathering(rig, role, t, opts, throwing) {
   ]
   const sliding = [0.064, 0.252, 0.148, 0.224, -0.892, -0.27, -0.04, -0.489, 0.098]
   body(rig, ...blend(normal, dive ? diving : sliding))
-  leg(
-    rig,
+  // Lead with the foot on the take side, then bring the trailing foot
+  // underneath. Subtract the root travel while each boot is planted.
+  function foot(i, x, y, z, yaw, pitch, diveStep, slideStep) {
+    const move = opts.shuffle
+    if (move) {
+      const leading = i === Number(move.x > 0)
+      const step = ramp(move.progress, leading ? 0 : 0.31, leading ? 0.72 : 1)
+      const shift = step - smooth(move.progress)
+      x += move.x * shift
+      z += move.z * shift
+      y += Math.min(0.083, Math.hypot(move.x, move.z) * 0.24) * Math.sin(PI * step)
+    }
+    x += opts.plantX ?? 0
+    z += opts.plantZ ?? 0
+    leg(rig, i, ...blend([x, y, z, yaw, pitch], dive ? diveStep : slideStep))
+  }
+  foot(
     0,
-    ...blend(
-      [
-        -0.283 + 0.17 * wind,
-        bounce + 0.107 * Math.sin(PI * wind),
-        -0.114 - 0.153 * lift - 0.093 * step,
-        0.22 + 0.04 * step,
-        0,
-      ],
-      dive ? [-0.181, elevation + 0.051, 1.22, 0.058, -1.156] : [-0.72, 0.024, -0.185, 0.938, 0.371],
-    ),
+    -0.283 + 0.17 * wind,
+    bounce + 0.107 * Math.sin(PI * wind),
+    -0.114 - 0.153 * lift - 0.093 * step,
+    0.22 + 0.04 * step,
+    0,
+    [-0.181, elevation + 0.051, 1.22, 0.058, -1.156],
+    [-0.72, 0.024, -0.185, 0.938, 0.371],
   )
-  leg(
-    rig,
+  foot(
     1,
-    ...blend(
-      [
-        0.265 - 0.143 * wind,
-        bounce + 0.178 * Math.sin(PI * follow),
-        0.063 + 0.153 * low * lift + 0.206 * wind,
-        -0.27 - 0.281 * wind,
-        -0.24 * low * lift - 0.371 * step,
-      ],
-      dive ? [0.25, elevation + 0.124, 1.126, -0.234, -0.992] : [0.38, 0.011, 0.598, -0.642, -0.71],
-    ),
+    0.265 - 0.143 * wind,
+    bounce + 0.178 * Math.sin(PI * follow),
+    0.063 + 0.153 * low * lift + 0.206 * wind,
+    -0.27 - 0.281 * wind,
+    -0.24 * low * lift - 0.371 * step,
+    [0.25, elevation + 0.124, 1.126, -0.234, -0.992],
+    [0.38, 0.011, 0.598, -0.642, -0.71],
   )
   const handsY = mix(keeper ? 0.366 : 0.58, Math.max(0.083, height), lift)
   const gap = mix(keeper ? 0.123 : 0.228, 0.048, ramp(reaches, 0.136, 0.6))
@@ -1496,6 +1505,24 @@ function gathering(rig, role, t, opts, throwing) {
         .lerp(v(-0.256, underarm ? 1.095 : 1.356, -0.635), wind)
         .lerp(v(-0.273, 0.897, -0.187), step)
         .lerp(v(-0.477, 1.118, 0.086), follow)
+    }
+    if (keeper && rig.arms[i][2]) {
+      // Present the pocket to the incoming ball. Turn the fingers down
+      // for a low take and draw both heels in as the ball is cushioned.
+      const open = 1 - ramp(reaches, 0.23, 0.6)
+      const close = 1 - wind
+      const angle = 2.72 - 2.31 * ramp(wrist.y, 0.57, 1.14) - 1.12 * (1 - ramp(wrist.y, 0.08, 0.21))
+      mitt.rotation.set(0, s * (0.88 - 0.34 * open + 0.21 * gather), -s * angle, 'YXZ')
+      const ground = Math.max(0, 0.083 - height) * lift * (1 - ramp(t, 0.6, 0.7))
+      wrist.x += s * close * (0.004 + 0.002 * gather - 0.064 * ground)
+      wrist.y -= 0.27 * ground * close
+      wrist.z += close * 0.046
+      const heel = v(0, -0.045, 0).applyQuaternion(mitt.quaternion).multiplyScalar(close)
+      arm(rig, i, wrist.add(heel), v(s, -0.49, 0.516))
+      const glove = rig.arms[i][2]
+      glove.position.sub(heel)
+      glove.quaternion.slerp(mitt.quaternion, close)
+      continue
     }
     arm(rig, i, wrist, v(s, -0.49 + 0.38 * sprawl, 0.516))
     const palm = rig.arms[i][2]
