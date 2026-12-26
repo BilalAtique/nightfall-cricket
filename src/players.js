@@ -315,6 +315,9 @@ function batting(rig, t, opts) {
   const back = backFoot ? ramp(t, 0.16, 0.302) : 0
   const kneel = sweep ? ramp(t, 0.16, 0.414) * (1 - ramp(y, 0.821, 1.43)) : 0
   const turn = block ? 0.04 : cut ? 0.54 : sweep ? 0.78 : pull ? 1.08 : 0.904
+  // Carry the hands out with the stride before opening the shoulders.
+  // Otherwise the leading elbow cuts into the ribs on a wide drive.
+  const wideDrive = type === 'drive' ? ramp(x, 0.44, 0.89) * (1 - ramp(y, 0.78, 1.24)) : 0
   const coil = 0.189 + 0.096 * back
   // Open the chest on a pull. Reach farther forward on a cut, then
   // blend back into the high-ball action above shoulder height.
@@ -342,6 +345,7 @@ function batting(rig, t, opts) {
       (cut ? 0.255 : 0.042) * rotate +
       (0.006 + 0.047 * back) * loaded,
     pickup.yaw -
+      0.12 * wideDrive * ramp(t, 0.16, 0.29) * (1 - ramp(t, 0.35, 0.44)) -
       coil * loaded +
       (cut ? 0.14 : 0.25) * rotate +
       hit * (backFoot ? 0.77 : sweep ? 0.823 : 0.439 + 0.18 * high) +
@@ -522,13 +526,13 @@ function batting(rig, t, opts) {
     [0.166, 0.495, 1.021, 0.151],
     [
       0.259,
-      0.55 + shift * 0.19,
+      0.55 + shift * 0.19 + 0.06 * wideDrive,
       (block ? 0.942 : 1.083 - 0.082 * hurry) + 0.132 * high,
       block ? -0.028 : 0.167 - 0.07 * hurry,
     ],
     [
       0.357,
-      0.547 + shift * 0.41,
+      0.547 + shift * 0.41 + 0.06 * wideDrive,
       block ? mix(1.01, hands.y, 0.57) : 1.039 + 0.16 * high - 0.159 * kneel - 0.031 * low * straightDrive,
       block ? mix(-0.028, hands.z, 0.6) : 0.044 + 0.074 * back - 0.2 * straight - 0.09 * hurry,
     ],

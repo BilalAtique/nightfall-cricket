@@ -225,6 +225,30 @@ test('the drive keeps the wrists behind the handle and sends the hitting point d
   }
 })
 
+test('the lead forearm clears the ribs when loading a drive outside off stump', () => {
+  const player = createPlayer({ role: 'batter' })
+  player.root.scale.setScalar(0.961)
+  const arm = player.root.getObjectByName('forearm')
+  const torso = player.root.getObjectByName('jersey & pelvis')
+  const skin = arm.geometry.attributes.position
+  const point = new Vector3()
+  for (const line of [0.42, 0.55, 0.7]) {
+    const d = makeDelivery({ seed: 19, hand: 1, speed: 140, style: 'pace', length: 5.5, line })
+    const shot = { type: 'drive', aim: 0, timing: 0 }
+    const g = { d, shot, r: resolveShot({ delivery: d, ...shot }) }
+    for (let ms = -100; ms <= -40; ms += 2) {
+      sample(player, g, ms / 1000)
+      player.root.updateMatrixWorld()
+      const toBody = torso.matrixWorld.clone().invert().multiply(arm.matrixWorld)
+      for (let i = 0; i < skin.count; i++) {
+        const { x, y, z } = point.fromBufferAttribute(skin, i).applyMatrix4(toBody)
+        // Inside the jersey's narrowest section between waist and sternum.
+        if (y > 0.12 && y < 0.37) assert.ok(Math.hypot(x / 0.165, z / 0.106) > 1, 'arm inside shirt at ' + ms)
+      }
+    }
+  }
+})
+
 test('the straight downswing clears the back pad before reaching a full ball', () => {
   const player = createPlayer({ role: 'batter' })
   const bat = player.batTip.parent
