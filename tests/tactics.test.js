@@ -357,3 +357,38 @@ test('v1.1 highlights retain the original return and manual run-out when a new d
   assert.equal(replay.boundary, 'Four')
   assert.equal(replay.duration, live.duration)
 })
+
+test('a saved chase stops the runners on the winning single or no-ball', () => {
+  for (const noBall of [false, true]) {
+    const m = start({ mode: 'chase', home: 0, away: 1, overs: 1, difficulty: 'club' })
+    record(m, { runs: 4, boundary: 'Four' })
+    record(m, { runs: 4, boundary: 'Four' })
+    assert.equal(current(m).need, 1)
+    const input = { seed: 2, hand: stance(m), history: m.i.log }
+    const d = makeDelivery(input)
+    d.noBall = noBall
+    const field = formation('auto', m.i.log, d.hand)
+    field[0].z = d.keeperZ
+    const shot = { timing: 0, type: 'drive', aim: 0 }
+    const r = resolveShot({ delivery: d, fielders: field, ...shot })
+    assert.equal(r.runningRuns, 2)
+    adjudicate(m, d, r)
+    const film = capture({ d, shot, field, input, r }, m.i)
+    record(m, r)
+    m.i.log.at(-1).film = film
+    const saved = JSON.stringify(m)
+    const restored = JSON.parse(saved)
+    const replay = loadClip(restored, highlights(restored)[0])
+    assert.equal(replay.r.runningRuns, noBall ? 0 : 1)
+    assert.equal(replay.r.outcome, r.outcome)
+    assert.equal(replay.r.runs, 1)
+    assert.equal(replay.r.batRuns, r.batRuns)
+    assert.equal(stance(replay.lineup), 1)
+    assert.equal(stance(restored), noBall ? 1 : -1)
+    for (const fraction of [1, 0.4, 0, 0.8, 1]) {
+      const time = fraction * r.duration
+      assert.equal(replay.r.runProgress(time), r.runProgress(time))
+    }
+    assert.equal(JSON.stringify(restored), saved)
+  }
+})

@@ -29,29 +29,29 @@ export function cameraFor(g, u, pos, signal, from, to, head, grip) {
   if (g.technique) {
     const z = 9.05 - (g.d.advance || 0)
     if (angle === 'grip') {
-      // A level horizon leaves the hands free to rotate around the handle.
+      // Look over the leading forearm so both gloves stay visible on a pull.
       grip.getWorldPosition(to)
-      from.set(to.x + hand * 1.18, to.y + 0.25, to.z - 1.17)
+      from.set(to.x + hand * 0.65, to.y + 0.9, to.z - 1.53)
       to.y -= 0.031
-      return 22.5
+      return 20.75
     }
     if (angle === 'blade') {
       // Hold the point of impact for individual frames. Widen to show the
       // feet and hands as the player scrubs away from the ball.
       const c = g.d.contact
-      const wide = smooth((Math.abs(u) - 0.026) / 0.17)
-      to.set(mix(c.x, -0.05 * hand, wide), mix(c.y + 0.055, 0.95, wide), mix(c.z, z, wide))
+      const wide = smooth((Math.abs(u) - 0.011) / 0.155)
+      to.set(mix(c.x, -0.05 * hand, wide), mix(c.y - 0.025, 0.86, wide), mix(c.z, z, wide))
       from.set(
-        to.x + hand * mix(1.18, 3.69, wide),
-        to.y + mix(0.29, 0.38, wide),
-        to.z - mix(1.43, 3.42, wide),
+        to.x + hand * mix(1.26, 3.69, wide),
+        to.y + mix(0.13, 0.38, wide),
+        to.z - mix(1.64, 3.42, wide),
       )
       return mix(24, 36.4, wide)
     }
     if (angle === 'front') from.set(0.57 * hand, 1.09, z - 5.13)
     else if (angle === 'behind') from.set(2.46 * hand, 1.65, z + 4.42)
     else from.set(4.94 * hand, 1.27, z - 0.79)
-    to.set(-0.05 * hand, 0.95, z)
+    to.set(-0.05 * hand, 0.86, z)
     return 36.4
   }
   let fov = 41
@@ -77,24 +77,34 @@ export function cameraFor(g, u, pos, signal, from, to, head, grip) {
       fov = 38
     }
   } else if (batting && prefs.camera === 'helmet' && u < 0.105) {
-    // Hold the horizon during the run-up. Pick up the drop in the last
-    // metres without rotating behind the striker as the ball passes.
-    const lean = smooth((u + 0.28) / 0.36)
-    const follow = smooth((u + 0.22) / 0.235)
-    const ball = g.d.at(Math.max(0, Math.min(g.time, g.d.contactTime)))
+    // Move the eye clear of the lead elbow as the delivery arrives.
+    // Look down for a yorker, leave more room in front on a bouncer.
+    const close = smooth((u + 0.18) / 0.15)
+    const c = g.d.contact
+    const rising = smooth((c.y - 0.64) / 0.71)
     head.getWorldPosition(from)
-    from.y += 0.072
-    from.z -= 0.126
-    const dx = ball.x - from.x,
-      dz = from.z - ball.z
-    const pitch = Math.min(1.18, Math.atan2(from.y - ball.y, Math.max(0.53, dz)))
-    const focus = lean * 0.56 + follow * 0.41
-    to.set(
-      from.x + (dx * focus) / Math.max(0.52, dz),
-      from.y - Math.tan(mix(0.073, pitch, focus)),
-      from.z - 1,
-    )
-    fov = 62 + follow * 10
+    from.x = mix(from.x, c.x + hand * 0.12, close * 0.59) + hand * 0.11 * close
+    from.y += 0.072 + 0.15 * close
+    from.z = mix(from.z - 0.126, c.z - 0.256 + rising * 0.67, close * 0.86)
+    const focus = smooth((u + 0.27) / 0.3) * 0.98
+    const ball = u < 0 ? g.d.at(Math.max(0, g.time)) : c
+    const dz = from.z - ball.z
+    const pitch = Math.min(1.46, Math.atan2(from.y - ball.y, Math.hypot(0.1, Math.max(0, dz - 0.085))))
+    const yaw = Math.atan2(ball.x - from.x, Math.max(0.92, dz))
+    let tilt = mix(0.073, pitch, focus)
+    let pan = yaw * focus
+    // Ease toward the ball's exit line. A nick or a miss should pass
+    // behind the batter without pulling the view around to the keeper.
+    if (u > 0 && r?.hit && !r.edge) {
+      const chase = smooth(u / 0.094)
+      const out = u < 0.068 ? r.at(0.068) : pos
+      const dx = out.x - from.x
+      const depth = from.z - out.z
+      tilt = mix(tilt, Math.atan2(from.y - out.y, Math.max(0.12, Math.hypot(dx, depth))), chase)
+      pan = mix(pan, Math.atan2(dx, Math.max(0.64, depth)), chase)
+    }
+    to.set(from.x + Math.sin(pan), from.y - Math.tan(tilt), from.z - Math.cos(pan))
+    fov = 62 + 17 * close
   } else if (batting && !endOn) {
     if (high) {
       from.set(0.38 * hand, 4.32, 20.2)

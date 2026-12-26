@@ -11,6 +11,7 @@ import { World } from './world.js'
 import { defaults, teams, start, current, record, career, changeEnds, adjudicate } from './match.js'
 import { makeDelivery, stepOut, attackSpin, resolveShot, chooseShot } from './sim.js'
 import { controls, action, feedback, formation, tactics, dragFielder } from './controls.js'
+import { battingStep } from './batting.js'
 import { sound } from './sound.js'
 
 const $ = (id) => document.getElementById(id)
@@ -461,7 +462,12 @@ function finish() {
     g.angle = null
     scene.reset()
   } else {
-    const before = current(m).striker.runs
+    // Keep the pair on camera through the replay. record() may change
+    // ends or replace a dismissed player before the next ball starts.
+    const { striker, partner } = current(m)
+    g.pair = { striker, partner }
+    const before = striker.runs
+    if (g.batting) m.tactics.aim = g.aim
     const film = m.c.mode !== 'nets' ? capture(g, m.i) : null
     record(m, r)
     if (film && (r.wicket || r.boundary || film.close || m.state !== 'live')) m.i.log.at(-1).film = film
@@ -483,11 +489,13 @@ function finish() {
     }
   }
   g.phase = 'result'
-  g.time = g.d.contactTime + r.duration + 0.25
+  // A miss holds on the broken stumps longer than a hit. Skipping may
+  // jump forward, but never replay the release of the top hand.
+  g.time = Math.max(g.time, g.d.contactTime + r.duration + 0.25)
   $('action').hidden = true
   $('feedback').hidden = false
   $('feedback').innerHTML = feedback(g, m)
-  play.querySelector('.hud').outerHTML = ui.score(m, true)
+  play.querySelector('.hud').outerHTML = ui.score(m, true, g.pair)
   $('delivery').textContent = Math.round(g.d.speed) + ' km/h / ' + g.d.label
 }
 function replay(mode = 'full') {
@@ -608,7 +616,7 @@ function advance(dt) {
         : batting
           ? { club: 0.4, pro: 0.6, elite: 0.84 }[m.c.difficulty]
           : 0.81
-  g.time += dt * (replay && g.rate ? g.rate : g.running && !replay && u > 0 ? 0.94 : speed)
+  g.time += battingStep(g, u, dt, replay && g.rate ? g.rate : g.running && !replay && u > 0 ? 0.94 : speed)
   // Render the instant of impact even when two frames straddle it.
   if (u < 0 && g.time >= d.contactTime) g.time = d.contactTime
   runningUI()
@@ -697,7 +705,7 @@ function playClips(now) {
   const slow =
     (before > -0.22 && before < 0.27) ||
     ((r.stumping || r.wicket === 'Run out') && Math.abs(before - r.duration) < 0.21)
-  s.time += clamp((now - lastFrame) / 1000, 0, 0.068) * (slow ? 0.35 : 1.27)
+  s.time += battingStep(s, before, clamp((now - lastFrame) / 1000, 0, 0.068), slow ? 0.35 : 1.27)
   lastFrame = now
   if (before < 0 && s.time >= d.contactTime) s.time = d.contactTime
   const u = s.time - d.contactTime
@@ -720,11 +728,11 @@ function frame(now) {
   if (g.phase === 'setup' && now - lastFrame < 40) return
   const dt = Math.min((now - lastFrame) / 1000, 0.068)
   lastFrame = now
+  if (g.frozen) return scene.refine(g, clock, now)
   if (g.phase === 'active' || g.phase === 'flight') scene.adapt(real)
-  if (g.frozen) return
   clock += dt
-  advance(dt)
   if (g.phase === 'result') g.time += dt
+  else advance(dt)
   scene.render(g, dt, clock)
 }
 function aimAt(angle) {
@@ -868,7 +876,7 @@ function dispatch(cmd) {
     return drawControls()
   }
   if (op === 'rate' && g.replay) {
-    const rates = [0, 0.25, 0.5, 1, 2]
+    const rates = g.technique ? [0, 0.25, 0.1, 0.5, 1, 2] : [0, 0.25, 0.5, 1, 2]
     g.rate = rates[(rates.indexOf(g.rate) + 1) % rates.length]
     play.querySelector('.playRate').textContent = g.rate ? g.rate + '×' : 'Auto'
     return
@@ -943,8 +951,15 @@ function dispatch(cmd) {
   if (op === 'creaseCheck') return replay('crease')
   if (op === 'batCam') return replay('bat')
   if (op === 'repeat' && m.c.mode === 'nets' && g.phase === 'result') return nextBall(false, g)
-  if (op === 'step' && (g.check || g.technique) && g.replay)
-    return seek(g.time + Number(key) / (g.technique ? 120 : 60))
+  if (op === 'step' && (g.check || g.technique) && g.replay) {
+    const hz = g.check ? 60 : g.rate === 0.1 ? 480 : 120
+    const next = g.time + Number(key) / hz
+    // A free scrub can leave the contact frame between two arrow steps.
+    const impact = g.d.contactTime
+    if (g.technique && Math.abs(g.time - impact) > 1e-7 && (g.time - impact) * (next - impact) <= 0)
+      return seek(impact)
+    return seek(next)
+  }
   if (op === 'replay') return replay()
   if (op === 'next' && g.phase === 'result') return nextBall()
 }

@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Vector3 } from 'three'
+import { Matrix4, Triangle, Vector3 } from 'three'
 import { createPlayer, walkInOffset } from '../src/players.js'
-import { makeDelivery, stepOut } from '../src/sim.js'
+import { defaultField, makeDelivery, resolveShot, stepOut } from '../src/sim.js'
+import { World } from '../src/world.js'
 
 test('the ball leaves the bowling hand at the start of the simulated flight', () => {
   const bowler = createPlayer({ role: 'bowler' })
@@ -130,6 +131,7 @@ test('umpire signals distinguish boundaries, extras, and a raised finger', () =>
 
 test('milestone salute lifts the bat above the helmet and holds it', () => {
   const player = createPlayer({ role: 'batter' })
+  comparePoses(player, ['idle', 0], ['salute', 0])
   for (const t of [0.4, 0.6, 1]) {
     player.pose('salute', t)
     assert.ok(player.batTip.getWorldPosition(new Vector3()).y > 2.25)
@@ -214,11 +216,18 @@ test('bat edges clear both shin pads on troublesome leg-side and low deliveries'
   const batter = createPlayer({ role: 'batter' })
   const pads = batter.root.children.filter((m) => m.name === 'shin')
   const bat = batter.batTip.parent
-  for (const seed of [39, 166, 399]) {
-    const d = makeDelivery({ seed })
+  for (const options of [
+    { seed: 39 },
+    { seed: 166 },
+    { seed: 399 },
+    { seed: 19, style: 'pace', line: -0.64, length: 5.5 },
+    { seed: 21, style: 'pace', line: -0.64, length: 8.55 },
+  ]) {
+    const { seed } = options
+    const d = makeDelivery(options)
     const contact = { x: d.contact.x + 0.32, y: d.contact.y, z: -0.65 }
     for (const type of [d.suggestedType, 'defend']) {
-      for (const t of [0.405, 0.41, 0.415, 0.42, 0.465, 0.47]) {
+      for (const t of [0.405, 0.41, 0.415, 0.42, 0.45, 0.465, 0.47]) {
         batter.pose('shot', t, { contact, type, aim: ((seed % 7) - 3) * 0.52, loft: !!(seed % 2) })
         batter.root.updateMatrixWorld()
         for (const pad of pads) {
@@ -291,9 +300,16 @@ function comparePoses(player, first, second) {
 }
 
 test('the walk-in locks each planted shoe, clears the wickets, taps guard and settles into stance', () => {
-  for (const hand of [1, -1]) {
+  // The wickets stay fixed in world space while the reach of the bat
+  // varies with the player's height. Exercise both ends of the roster.
+  for (const [hand, scale] of [
+    [1, 0.961],
+    [-1, 0.961],
+    [1, 1.039],
+    [-1, 1.039],
+  ]) {
     const player = createPlayer({ role: 'batter', hand, detail: hand < 0 ? 'low' : 'high' })
-    player.root.scale.set(hand * 1.03, 1.03, 1.03)
+    player.root.scale.set(hand * scale, scale, scale)
     const shoes = player.root.children.filter((m) => m.name === 'shoe')
     const planted = [null, null]
     const toe = new Vector3()
@@ -301,7 +317,7 @@ test('the walk-in locks each planted shoe, clears the wickets, taps guard and se
     for (let frame = 0; frame <= 200; frame++) {
       const t = frame / 200
       const offset = walkInOffset(t)
-      player.root.position.set(hand * (-0.32 + offset.x * 1.03), 0, 9.3 + offset.z * 1.03)
+      player.root.position.set(hand * (-0.32 + offset.x * scale), 0, 9.3 + offset.z * scale)
       player.pose('walkIn', t)
       player.batTip.getWorldPosition(toe)
       assert.ok(toe.y > 0)
@@ -465,5 +481,468 @@ test('the wrists and blade stay continuous through impact and recovery', () => {
         })
       }
     }
+  }
+})
+
+test('the guard keeps both feet under the shoulders and the blade outside the rear pad', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    player.root.scale.set(hand * 1.03, 1.03, 1.03)
+    const parts = (name) => player.root.children.filter((node) => node.name === name)
+    const boots = parts('shoe')
+    const knees = parts('shin')
+    const hips = parts('thigh')
+    const bat = player.batTip.parent
+    const rear = knees[1].geometry.attributes.position
+    const point = new Vector3()
+    for (let n = 0; n <= 40; n++) {
+      const ready = n / 40
+      player.pose('stance', n / 12, { ready })
+      player.root.updateMatrixWorld(true)
+      const padToBat = bat.matrixWorld.clone().invert().multiply(knees[1].matrixWorld)
+      // The willow extends 54 mm to either side of the handle, 17 mm
+      // toward the ball and 45 mm toward the spine. Check actual pad vertices.
+      let clearance = Infinity
+      for (let i = 0; i < rear.count; i++) {
+        point.fromBufferAttribute(rear, i).applyMatrix4(padToBat)
+        if (point.y < -0.736 || point.y > -0.148) continue
+        clearance = Math.min(
+          clearance,
+          Math.hypot(Math.max(0, Math.abs(point.x) - 0.054), Math.max(0, -0.017 - point.z, point.z - 0.045)),
+        )
+      }
+      assert.ok(clearance > 0.005, 'blade overlapped rear pad at lift ' + ready)
+      if (n === 0) {
+        assert.ok(boots[0].position.distanceTo(boots[1].position) < 0.42)
+        knees.forEach(({ position }, i) => {
+          const thigh = hips[i].position.clone().sub(position)
+          const shin = boots[i].position.clone().sub(position)
+          const angle = (thigh.angleTo(shin) * 180) / Math.PI
+          assert.ok(angle > 128 && angle < 160, 'knee too crouched or locked in guard')
+        })
+        const toe = player.batTip.getWorldPosition(new Vector3())
+        const ankle = boots[1].getWorldPosition(new Vector3())
+        assert.ok(toe.z > ankle.z && toe.z < ankle.z + 0.08)
+        assert.ok((toe.x - ankle.x) * hand > 0.25)
+      }
+    }
+  }
+})
+
+test('both wrists stay aligned with the glove heels during the shared pickup', () => {
+  const player = createPlayer({ role: 'batter' })
+  const arms = player.root.children.filter((node) => node.name === 'forearm')
+  const gloves = player.root.children.filter((node) => node.name === 'hand')
+  // Local palm directions from the heel to the middle knuckles, in mm.
+  // Measure in the glove frame so normal rotation of the whole bat is free.
+  const palms = [new Vector3(60, -24, 5), new Vector3(46, -14, -18)]
+  for (let n = -40; n <= 16; n++) {
+    if (n <= 0) player.pose('guard', 0, { ready: 1 + n / 40 })
+    else player.pose('shot', n / 100)
+    arms.forEach((arm, i) => {
+      const axis = new Vector3(0, 1, 0)
+        .applyQuaternion(arm.quaternion)
+        .applyQuaternion(gloves[i].quaternion.clone().invert())
+      const angle = (axis.angleTo(palms[i]) * 180) / Math.PI
+      assert.ok(angle < (n <= 0 ? 43 : 49), 'wrist ' + i + ' bends ' + angle + ' degrees at frame ' + n)
+    })
+  }
+})
+
+test('the shoulders coil under a steady head before choosing a shot', () => {
+  const player = createPlayer({ role: 'batter' })
+  const head = player.root.getObjectByName('head')
+  const torso = player.root.getObjectByName('jersey & pelvis')
+  player.pose('guard', 0, { ready: 1 })
+  const eyes = head.position.clone()
+  const shoulderLine = torso.rotation.y
+  for (let frame = 1; frame <= 32; frame++) {
+    player.pose('shot', frame / 200)
+    assert.ok(head.position.distanceTo(eyes) < 0.018, 'head drift at pickup frame ' + frame)
+  }
+  assert.ok(Math.abs(torso.rotation.y - shoulderLine) > 0.12, 'shoulders should still rotate')
+  assert.ok(player.batTip.getWorldPosition(new Vector3()).y > 1.18, 'bat must rise into the load')
+})
+
+function actor(role, hand, scale) {
+  const player = createPlayer({ role, hand, detail: hand === 1 ? 'high' : 'low' })
+  player.root.scale.set(hand * scale, scale, scale)
+  player.shadow = { position: new Vector3() }
+  return player
+}
+
+test('both runners ground the blade and turn continuously on immediate and delayed calls', () => {
+  const striker = actor('batter', 1, 1.039)
+  const partner = actor('batter', -1, 0.961)
+  const world = { striker, partner, ump: actor('umpire', 1, 1), field: [] }
+  const d = makeDelivery({ seed: 2 })
+  const shot = { type: 'drive', aim: 0, timing: 0 }
+  const two = resolveShot({ delivery: d, ...shot })
+  assert.equal(two.runningRuns, 2)
+  const first = two.runTimes[0]
+  const one = two.callRuns(1)
+  const late = one.callRuns(2, first + 0.2)
+  assert.equal(late.attempts, 2)
+  const point = new Vector3()
+  for (const result of [two, late]) {
+    let previous
+    for (let ms = -40; ms <= 800; ms += 2) {
+      const after = first + ms / 1000
+      const r = result === late && ms < 200 ? one : result
+      World.prototype.players.call(world, { d, shot, r }, after, after)
+      previous = [striker, partner].map((player, i) => {
+        const toe = player.batTip.getWorldPosition(new Vector3())
+        if (previous) assert.ok(previous[i].distanceTo(toe) < 0.035, 'toe jumped at ' + ms + ' ms')
+        if (ms === 0) {
+          // The marker sits inside the bevel. Check the actual willow at the line.
+          const bat = player.batTip.parent
+          const vertices = bat.geometry.attributes.position
+          let grounded = false
+          for (let j = 0; j < vertices.count; j++) {
+            point.fromBufferAttribute(vertices, j).applyMatrix4(bat.matrixWorld)
+            assert.ok(point.y >= 0)
+            if (point.y < 0.001 && (i ? 1 : -1) * point.z >= 8.84) grounded = true
+          }
+          assert.ok(grounded, 'bat short of the crease')
+        }
+        return toe
+      })
+    }
+  }
+})
+
+test('a bowled batter drops the head, then walks clear with a planted boot and the bat in hand', () => {
+  for (const hand of [1, -1]) {
+    const striker = actor('batter', hand, 0.98)
+    const world = {
+      signal: World.prototype.signal,
+      striker,
+      partner: actor('batter', -hand, 1),
+      ump: actor('umpire', 1, 1),
+      field: [],
+    }
+    const d = makeDelivery({ seed: 2, hand, style: 'pace', speed: 140, length: 4.5, line: -0.08 * hand })
+    const shot = { type: 'drive', aim: 0, timing: 0.22 }
+    const r = resolveShot({ delivery: d, ...shot })
+    assert.equal(r.wicket, 'Bowled')
+    const shoes = striker.root.children.filter((node) => node.name === 'shoe')
+    const glove = striker.root.children.filter((node) => node.name === 'hand')[1]
+    const bat = striker.batTip.parent
+    const fixed = [null, null]
+    let previous
+    let steps = 0
+    for (let ms = 600; ms <= 2300; ms += 10) {
+      const after = r.duration + ms / 1000
+      World.prototype.players.call(world, { d, shot, r, phase: 'result' }, after, after)
+      const toe = striker.batTip.getWorldPosition(new Vector3())
+      assert.ok(toe.y > 0 && Math.hypot(toe.x, toe.z - 10.06) > 0.3)
+      if (previous) assert.ok(toe.distanceTo(previous) < 0.025)
+      previous = toe
+      const grip = bat.worldToLocal(glove.getWorldPosition(new Vector3()))
+      assert.ok(grip.length() < 1e-6)
+      shoes.forEach((shoe, i) => {
+        const pos = shoe.getWorldPosition(new Vector3())
+        if (shoe.position.y > 0.095001) fixed[i] = null
+        else if (fixed[i]) assert.ok(pos.distanceTo(fixed[i]) < 1e-7)
+        else {
+          fixed[i] = pos
+          steps++
+        }
+      })
+      assert.ok(fixed.some(Boolean))
+    }
+    assert.equal(steps, 5) // Both feet at rest, then three footfalls.
+    assert.ok(striker.root.position.z < 8.4 && hand * striker.root.position.x < -0.65)
+  }
+})
+
+test('elbows share a smooth seam and sleeves stay on the hinge through a drive', () => {
+  for (const detail of ['high', 'low']) {
+    const player = createPlayer({ role: 'batter', detail })
+    const sleeves = player.root.children.filter((m) => m.name === 'sleeve')
+    const arms = player.root.children.filter((m) => m.name === 'forearm')
+    const n = detail === 'high' ? 14 : 7
+    const a = new Vector3()
+    const b = new Vector3()
+    let previous
+    for (let frame = 0; frame <= 400; frame++) {
+      player.pose('shot', frame / 400, { type: 'drive', aim: 0, contact: { x: 0.33, y: 0.39, z: -0.65 } })
+      player.root.updateMatrixWorld()
+      for (const [i, sleeve] of sleeves.entries()) {
+        const upper = sleeve.geometry.attributes
+        const lower = arms[i].geometry.attributes
+        if (previous) assert.ok(previous[i].angleTo(sleeve.quaternion) < 0.2, 'sleeve spun around the arm')
+        for (let j = 0; j < n; j++) {
+          const k = upper.position.count - n + j
+          a.fromBufferAttribute(upper.position, k).applyMatrix4(sleeve.matrixWorld)
+          b.fromBufferAttribute(lower.position, j).applyMatrix4(arms[i].matrixWorld)
+          assert.ok(a.distanceTo(b) < 1e-6, 'split skin at the elbow')
+          a.fromBufferAttribute(upper.normal, k).divide(sleeve.scale).applyQuaternion(sleeve.quaternion)
+          b.fromBufferAttribute(lower.normal, j).divide(arms[i].scale).applyQuaternion(arms[i].quaternion)
+          assert.ok(a.angleTo(b) < 1e-5, 'hard lighting seam at the elbow')
+        }
+      }
+      previous = sleeves.map((sleeve) => sleeve.quaternion.clone())
+    }
+  }
+})
+
+test('the bat handle clears the carrying cuff on the walk-in, sprint and reach', () => {
+  for (const detail of ['low', 'high']) {
+    const player = createPlayer({ role: 'batter', detail })
+    const bat = player.batTip.parent
+    const forearm = player.root.children.filter((m) => m.name === 'forearm')[1]
+    const vertices = forearm.geometry.attributes.position
+    const toBat = new Matrix4()
+    const point = new Vector3()
+    for (let frame = 0; frame <= 100; frame++) {
+      const t = frame / 100
+      for (const motion of ['walkIn', 'run', 'reach', 'partner']) {
+        if (motion === 'reach') player.pose('run', 5.45 + 0.83 * t, { groundBat: t * t * (3 - 2 * t) })
+        else if (motion === 'partner')
+          player.pose('run', 0.38 + 0.55 * t, { from: { action: 'idle', t }, blend: t * t * (3 - 2 * t) })
+        else player.pose(motion, t)
+        bat.updateMatrix()
+        forearm.updateMatrix()
+        toBat.copy(bat.matrix).invert().multiply(forearm.matrix)
+        for (let j = 0; j < vertices.count; j++) {
+          point.fromBufferAttribute(vertices, j).applyMatrix4(toBat)
+          if (Math.abs(point.y) < 0.152)
+            assert.ok(Math.hypot(point.x, point.z) > 0.021, motion + ' cuff crossed the handle')
+        }
+      }
+    }
+  }
+})
+
+test('the batting sleeves, towelling and glove panels share one small print within the player mesh budget', () => {
+  for (const detail of ['high', 'low']) {
+    const player = createPlayer({ role: 'batter', detail })
+    let meshes = 0
+    let triangles = 0
+    player.root.traverse((node) => {
+      if (!node.isMesh) return
+      meshes++
+      triangles += node.geometry.index.count / 3
+    })
+    assert.ok(meshes <= (detail === 'high' ? 17 : 16))
+    assert.ok(triangles <= (detail === 'high' ? 28744 : 3892))
+    const arms = player.root.children.filter((node) => ['sleeve', 'forearm', 'hand'].includes(node.name))
+    assert.equal(arms.length, 6)
+    const map = arms[0].material.map
+    if (detail === 'high') {
+      assert.ok(map?.isDataTexture && map.generateMipmaps)
+      assert.ok(map.image.data.byteLength <= 256 * 256 * 4)
+      for (const mesh of arms) {
+        assert.equal(mesh.material.map, map)
+        const { uv, position } = mesh.geometry.attributes
+        assert.equal(uv.count, position.count)
+        assert.ok(uv.normalized && uv.array instanceof Uint8Array)
+        assert.ok(new Set(uv.array).size > 3)
+      }
+    } else assert.ok(arms.every((mesh) => !mesh.material.map))
+  }
+})
+
+test('the keeper reads the flight square, gathers both ways and stays with the bails', () => {
+  const keeper = actor('keeper', 1, 1)
+  const world = {
+    striker: actor('batter', 1, 1),
+    partner: actor('batter', -1, 1),
+    ump: actor('umpire', 1, 1),
+    field: [keeper],
+  }
+  const gloves = keeper.root.children.filter((m) => m.name === 'hand')
+  for (const options of [
+    { seed: 589 },
+    { seed: 2, hand: -1 },
+    { seed: 12, hand: -1 },
+    { seed: 23, style: 'spin', charge: true },
+    { seed: 1, timing: 0, aim: -1.602 },
+  ]) {
+    let d = makeDelivery(options)
+    if (options.charge) d = stepOut(d)
+    const field = defaultField(d.keeperZ, d.hand)
+    const shot = options.timing == null ? null : { type: 'drive', timing: 0, aim: options.aim }
+    const r = resolveShot({ delivery: d, fielders: field, ...shot })
+    const receiving = r.receiverIndex === 0
+    assert.equal(receiving, !!shot)
+    if (!receiving) assert.equal(r.fielderIndex, 0)
+    if (options.charge) assert.ok(r.stumping)
+    const take = receiving ? r.collectTime : r.fieldTime
+    const frame = (after, replay = true) => {
+      const g = { d, field, shot, time: d.contactTime + after, r: replay || after >= 0 ? r : null }
+      World.prototype.players.call(world, g, after, after)
+      return gloves.map((m) => m.getWorldPosition(new Vector3()))
+    }
+    for (const scale of [0.961, 1.039]) {
+      keeper.root.scale.setScalar(scale)
+      const live = frame(-0.02, false)
+      frame(r.duration + 0.21)
+      frame(-0.02).forEach((p, i) => assert.ok(p.distanceTo(live[i]) < 1e-7))
+      let previous = frame(-0.01)
+      for (let ms = -8; ms <= 1000 * (r.duration + 0.32); ms += 2) {
+        const hands = frame(ms / 1000)
+        hands.forEach((p, i) => assert.ok(p.distanceTo(previous[i]) < 0.052, 'glove jump at ' + ms))
+        previous = hands
+      }
+      for (let i = 0; i <= 20; i++) {
+        const time = take + (r.duration - take) * (i / 20)
+        frame(time)
+        if (!receiving) assert.ok(Math.abs(keeper.root.rotation.y) < 0.4)
+        assert.ok(keeper.hand.getWorldPosition(new Vector3()).distanceTo(r.at(time)) < 1e-6)
+      }
+    }
+  }
+})
+
+test('the seam stays between the bowling fingers and the ball follows the wrist out of the hand', () => {
+  const bowler = actor('bowler', 1, 1)
+  const palm = bowler.root.children.filter((m) => m.name === 'hand')[1]
+  const vertices = palm.geometry.attributes.position
+  const world = {
+    striker: actor('batter', 1, 1),
+    partner: actor('batter', -1, 1),
+    ump: actor('umpire', 1, 1),
+    field: [actor('keeper', 1, 1), bowler],
+  }
+  for (const style of ['pace', 'spin', 'slower']) {
+    const d = makeDelivery({ seed: 5, style })
+    const field = defaultField(d.keeperZ)
+    const frame = (time) => {
+      World.prototype.players.call(world, { d, field, time }, time - d.contactTime, time + 2)
+      return bowler.hand.getWorldPosition(new Vector3())
+    }
+    const socket = palm.worldToLocal(frame(-1.1))
+    const vertex = new Vector3()
+    let nearest = Infinity
+    for (let j = 0; j < vertices.count; j++) {
+      nearest = Math.min(nearest, vertex.fromBufferAttribute(vertices, j).distanceTo(socket))
+    }
+    assert.ok(nearest > 0.033 && nearest < 0.038)
+    for (let i = -120; i <= 0; i++) {
+      assert.ok(palm.worldToLocal(frame(i / 100)).distanceTo(socket) < 1e-6)
+    }
+    const previous = frame(-0.001)
+    const release = frame(0)
+    assert.ok(release.distanceTo(d.at(0)) < 1e-7)
+    const seam = bowler.hand.getWorldQuaternion(palm.quaternion.clone())
+    assert.ok(seam.angleTo(bowler.hand.release[Number(style === 'spin')]) < 1e-6)
+    const velocity = new Vector3().subVectors(d.at(0.001), d.at(0))
+    assert.ok(velocity.distanceTo(release.sub(previous)) < 0.002)
+    frame(0.399)
+    const follow = palm.getWorldPosition(new Vector3())
+    frame(0.4)
+    assert.ok(follow.distanceTo(palm.getWorldPosition(new Vector3())) < 0.015)
+  }
+})
+
+test('the keeper catches with the surfaces of both gloves clear of the grass', () => {
+  const keeper = actor('keeper', 1, 1)
+  const gloves = keeper.root.children.filter((m) => m.name === 'hand')
+  assert.equal(gloves.length, 2)
+  const vertex = new Vector3()
+  const point = new Vector3()
+  const triangle = new Triangle()
+  for (const height of [0.036, 0.25, 0.8, 1.2, 2.4]) {
+    for (const t of [0.6, 0.75, 1]) {
+      keeper.pose('catch', t, { height: height - 0.45 })
+      for (const glove of gloves) {
+        const { index, attributes } = glove.geometry
+        assert.ok(index.count / 3 <= 1620)
+        const ball = glove.worldToLocal(keeper.hand.getWorldPosition(new Vector3()))
+        let closest = Infinity
+        for (let i = 0; i < attributes.position.count; i++) {
+          vertex.fromBufferAttribute(attributes.position, i).applyMatrix4(glove.matrixWorld)
+          assert.ok(vertex.y >= 0)
+        }
+        for (let i = 0; i < index.count; i += 3) {
+          triangle.setFromAttributeAndIndices(
+            attributes.position,
+            index.getX(i),
+            index.getX(i + 1),
+            index.getX(i + 2),
+          )
+          if (triangle.getArea() > 1e-12)
+            closest = Math.min(closest, triangle.closestPointToPoint(ball, point).distanceTo(ball))
+        }
+        assert.ok(Math.abs(closest - 0.036) < 0.004, 'glove surface at ' + closest)
+      }
+    }
+  }
+})
+
+test('Smooth sharpens a settled Bat cam frame once without advancing the shot', (t) => {
+  const screen = { innerHeight: 412, innerWidth: 915, devicePixelRatio: 2.625 }
+  for (const [key, value] of Object.entries(screen)) {
+    const before = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { value, configurable: true })
+    t.after(() => {
+      if (before) Object.defineProperty(globalThis, key, before)
+      else delete globalThis[key]
+    })
+  }
+  const heights = []
+  const frames = []
+  const world = Object.assign(Object.create(World.prototype), {
+    renderer: {
+      setDrawingBufferSize(w, h, ratio) {
+        assert.equal(w, screen.innerWidth)
+        heights.push(Math.round(h * ratio))
+      },
+    },
+    camera: { updateProjectionMatrix() {} },
+    quality: 'low',
+    lastReview: 100,
+    render: (g, dt) => frames.push([g.time, dt]),
+  })
+  const shot = { technique: true, frozen: true, time: 0.57 }
+  world.resize()
+  world.refine(shot, 0, 210)
+  world.refine({ ...shot, frozen: false }, 0, 270)
+  world.refine({ ...shot, technique: false }, 0, 280)
+  assert.deepEqual(heights, [460])
+  world.refine(shot, 0, 300)
+  world.refine(shot, 0, 800)
+  assert.deepEqual(heights, [460, 960])
+  assert.deepEqual(frames, [[0.57, 0]])
+  world.quality = 'high'
+  world.resize()
+  world.refine(shot, 0, 1200)
+  assert.equal(heights.length, 3)
+  assert.equal(heights[2], Math.round(screen.innerHeight * screen.devicePixelRatio))
+})
+
+test('the round cane neck fits inside the turned edge of the bat grip', () => {
+  for (const detail of ['high', 'low']) {
+    const player = createPlayer({ role: 'batter', detail })
+    const points = player.batTip.parent.geometry.attributes.position
+    const join = []
+    for (let i = 0; i < points.count; i++) {
+      if (Math.abs(points.getY(i) + 0.148) < 1e-6) join.push(Math.hypot(points.getX(i), points.getZ(i)))
+    }
+    // The inner and outer lip straddle one circular cane cross-section.
+    assert.ok(join.some((r) => r < 0.013))
+    assert.ok(join.some((r) => r > 0.018))
+    assert.ok(join.filter((r) => Math.abs(r - 0.0168) < 1e-6).length >= 10)
+    assert.ok(Math.max(...join) <= 0.019)
+  }
+})
+
+test('the wrap and handle cap share a complete seam at both mesh densities', () => {
+  for (const detail of ['high', 'low']) {
+    const player = createPlayer({ role: 'batter', detail })
+    const points = player.batTip.parent.geometry.attributes.position
+    const seam = new Map()
+    for (let i = 0; i < points.count; i++) {
+      if (Math.abs(points.getY(i) - 0.143) > 1e-6) continue
+      const key = [points.getX(i), points.getZ(i)].map((x) => Math.round(x * 1e6)).join(',')
+      seam.set(key, (seam.get(key) ?? 0) + 1)
+    }
+    // Each cap vertex needs a matching grip vertex. One grip vertex
+    // occurs twice because the texture unwraps there.
+    assert.ok(seam.size >= 7)
+    assert.equal([...seam.values()].filter((count) => count === 3).length, 1)
+    for (const count of seam.values()) assert.ok(count === 2 || count === 3)
   }
 })
