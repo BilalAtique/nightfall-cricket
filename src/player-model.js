@@ -2370,7 +2370,7 @@ function blade(root, kit) {
     [-0.175, 0.053, 0.02, 0.009, 0.017],
     [-0.168, 0.048, 0.019, 0.009, 0.017],
     [-0.158, 0.032, 0.017, 0.008, 0.017],
-    [-0.148, 0.019, 0.016, 0.007, 0.015],
+    [-0.148, 0.0168, 0.0168, 0.007, 0.0168],
     [-0.143, 0.015, 0.015, 0.004, 0.015],
   ]
   const front = [-1, -0.992, -0.962, -0.92, -0.53, 0, 0.53, 0.92, 0.962, 0.992, 1]
@@ -2391,7 +2391,10 @@ function blade(root, kit) {
       // Plane the shoulders into a rounded centre ridge on the back, leaving
       // a narrow rolled bevel on the edge and a level hitting surface.
       let z
-      if (face < 0) z = -depth * (r === 1 ? 0 : r > 0.98 ? 0.76 : r > 0.95 ? 0.95 : 1)
+      // Round both shoulders into a cane neck under the grip. A flat
+      // bat face here used to poke through the rubber in Grip view.
+      if (j >= sections.length - 2) z = face * width * Math.sqrt(1 - r * r)
+      else if (face < 0) z = -depth * (r === 1 ? 0 : r > 0.98 ? 0.76 : r > 0.95 ? 0.95 : 1)
       else {
         const ridge = (spine - edge) * Math.max(0, 1 - r / 0.95) ** 1.48
         z = r === 1 ? 0 : r > 0.98 ? edge * 0.76 : edge + ridge
@@ -2413,10 +2416,11 @@ function blade(root, kit) {
   }
   const gripStart = a.uvs.length
   const grip = [
-    [-0.151, 0.015],
-    [-0.148, 0.02],
-    [-0.146, 0.019],
-    [-0.144, 0.018],
+    [-0.148, 0.012],
+    [-0.148, 0.0189],
+    [-0.147, 0.0201],
+    [-0.144, 0.0201],
+    [-0.142, 0.0185],
     [-0.131, 0.0186],
     [-0.124, 0.0177],
     [-0.053, 0.0175],
@@ -2424,13 +2428,11 @@ function blade(root, kit) {
     [0.108, 0.0176],
     [0.13, 0.018],
     [0.137, 0.0194],
-    [0.146, 0.0194],
-    [0.15, 0.017],
-    [0.151, 0],
+    [0.143, 0.0199],
   ]
   a.strip(grip.length, kit.low ? 7 : 16, map ? '#ffffff' : dark, (u, j) => {
     const [y, r] = grip[j]
-    return [r * Math.sin(TAU * u), y, r * Math.cos(TAU * u), j === 0 || j === grip.length - 1 ? 0.67 : 1]
+    return [r * Math.sin(TAU * u), y, r * Math.cos(TAU * u), j === 0 ? 0.54 : j === 1 ? 0.76 : 1]
   })
   for (let i = gripStart; i < a.uvs.length; i += 2) {
     const y = a.positions[(i / 2) * 3 + 1]
@@ -2438,14 +2440,8 @@ function blade(root, kit) {
     a.uvs[i + 1] = 1 - (1797 + (0.151 - y) * 701) / 2048
   }
   const first = a.uvs.length
-  a.loft(
-    kit.secondary,
-    [
-      [-0.15, 0.0193, 0.0193],
-      [-0.147, 0.0203, 0.0203],
-    ],
-    14,
-  )
+  // The cap and wrap meet on the same ring, with a separate normal
+  // and a solid end colour instead of two intersecting cylinders.
   a.loft(
     dark,
     [
@@ -2454,7 +2450,7 @@ function blade(root, kit) {
       [0.151, 0.016, 0.016],
       [0.152, 0, 0],
     ],
-    16,
+    kit.low ? 7 : 16,
   )
   a.uvs.fill(0.0039, first)
   const material = map ? new T.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.48 }) : cloth

@@ -912,3 +912,19 @@ test('Smooth sharpens a settled Bat cam frame once without advancing the shot', 
   assert.equal(heights.length, 3)
   assert.equal(heights[2], Math.round(screen.innerHeight * screen.devicePixelRatio))
 })
+
+test('the round cane neck fits inside the turned edge of the bat grip', () => {
+  for (const detail of ['high', 'low']) {
+    const player = createPlayer({ role: 'batter', detail })
+    const points = player.batTip.parent.geometry.attributes.position
+    const join = []
+    for (let i = 0; i < points.count; i++) {
+      if (Math.abs(points.getY(i) + 0.148) < 1e-6) join.push(Math.hypot(points.getX(i), points.getZ(i)))
+    }
+    // The inner and outer lip straddle one circular cane cross-section.
+    assert.ok(join.some((r) => r < 0.013))
+    assert.ok(join.some((r) => r > 0.018))
+    assert.ok(join.filter((r) => Math.abs(r - 0.0168) < 1e-6).length >= 10)
+    assert.ok(Math.max(...join) <= 0.019)
+  }
+})
