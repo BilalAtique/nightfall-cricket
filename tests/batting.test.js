@@ -4,7 +4,7 @@ import { Scene, Vector3 } from 'three'
 import { battingPose, battingStep } from '../src/batting.js'
 import { createBatPath } from '../src/bat-path.js'
 import { createPlayer } from '../src/players.js'
-import { makeDelivery, resolveShot, stepOut } from '../src/sim.js'
+import { chooseShot, makeDelivery, resolveShot, stepOut } from '../src/sim.js'
 
 function sample(player, g, u) {
   const pose = battingPose(g, u, player.root.scale, 84.35)
@@ -715,6 +715,34 @@ test('the striker unwinds into guard without skipping or lifting the blade a sec
         assert.ok(toe.distanceTo(previous) < 0.095)
         if (ms > 760) assert.ok(toe.y < previous.y + 0.0001, 'bat lifted during the descent at ' + ms)
         previous = toe
+      }
+    }
+  }
+})
+
+test('a fine sweep turns the face with the shaft and clears the ball behind square', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    const bat = player.batTip.parent
+    for (const seed of [290, 748, 1543]) {
+      const scale = [0.961, 1, 1.039][seed % 3]
+      player.root.scale.set(hand * scale, scale, scale)
+      const d = makeDelivery({ seed, hand, style: 'spin' })
+      const shot = chooseShot({ delivery: d, seed })
+      const r = resolveShot({ delivery: d, ...shot })
+      assert.equal(shot.type, 'sweep')
+      assert.ok(r.hit && !r.edge)
+      const g = { d, shot, r }
+      sample(player, g, 0)
+      const ball = bat.worldToLocal(new Vector3().copy(d.contact))
+      assert.ok(Math.abs(ball.x) < 1e-6 && Math.abs((-ball.z - 0.017) * scale - 0.036) < 1e-6)
+      if (seed !== 1543) {
+        assert.ok(hand * r.aim < -Math.PI / 2)
+        for (let ms = 1; ms <= 12; ms++) {
+          sample(player, g, ms / 1000)
+          bat.worldToLocal(ball.copy(r.at(ms / 1000)))
+          assert.ok((-ball.z - 0.017) * scale > 0.036, 'sweep overtook the ball at ' + ms + ' ms')
+        }
       }
     }
   }
