@@ -20,6 +20,56 @@ function place(player, x, z, yaw, action, t, opts) {
   player.pose(action, t, opts)
   player.shadow.position.set(x, 0.022, z)
 }
+// The field coordinate on a miss is the take, not the keeper's feet.
+// Read the line before contact from the delivery alone. A replay already
+// knows the result here, but the live keeper must show the very same pose.
+function keeperSet(player, g, after) {
+  const { d, field } = g
+  const scale = player.root.scale.y
+  const load = smooth((after + 0.19) / 0.19)
+  return {
+    x: field[0].x + 0.18 * load * d.contact.x,
+    z: field[0].z + 0.63 * scale - (d.advance ? 0.63 : 0),
+    pose: { action: 'catch', t: 0.17 * load, opts: { height: d.contact.y / scale - 0.45 } },
+  }
+}
+
+function keep(player, g, after) {
+  const { r, field } = g
+  const set = keeperSet(player, g, after)
+  if (!r || after <= 0) {
+    place(player, set.x, set.z, 0, set.pose.action, set.pose.t, set.pose.opts)
+    return
+  }
+  const scale = player.root.scale.y
+  const take = r.fieldPoint
+  const progress = clamp(after / r.fieldTime)
+  const reach = smooth(progress)
+  const sweep = r.stumping && after > r.fieldTime
+  const glove = sweep ? r.at(after) : take
+  // Shift across with the delivery, then let the shoulders and gloves
+  // finish the reach. A wide take is a lateral lunge, not a dive upfield.
+  const side = Math.tanh((glove.x - field[0].x) / 0.61)
+  const x = mix(set.x, glove.x - 0.302 * side * scale, reach)
+  const z = mix(set.z, glove.z + 0.63 * scale, reach)
+  const give = r.stumping ? 0 : clamp((after - r.fieldTime) / 0.22)
+  const pose = {
+    action: 'catch',
+    t: 0.17 + 0.43 * progress + 0.4 * give,
+    opts: {
+      height: mix(set.pose.opts.height, glove.y / scale - 0.45, reach),
+      side: side * reach,
+    },
+  }
+  const celebrate = r.wicket && after > r.duration + 0.09
+  const rise = smooth((after - r.duration - 0.09) / 0.24)
+  if (celebrate) {
+    place(player, x, z, 0, 'celebrate', clamp((after - r.duration - 0.09) * 1.5), { from: pose, blend: rise })
+  } else {
+    place(player, x, z, 0, pose.action, pose.t, pose.opts)
+  }
+}
+
 function texture() {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 96
@@ -354,18 +404,8 @@ export class World {
         !replay &&
         (r?.stumping ? after < 0.105 : after < 0.22 || !(r?.hit || r?.pad || r?.passedKeeper))
       )
-      if (keeper && r?.stumping && after > 0 && after <= r.duration + 0.19) {
-        const glove = r.at(Math.max(r.fieldTime, after))
-        const reach = smooth(after / r.fieldTime)
-        place(
-          player,
-          mix(x, glove.x, reach),
-          mix(z, glove.z + 0.63 * player.root.scale.z, reach),
-          0,
-          'catch',
-          0.6 * reach,
-          { height: glove.y / player.root.scale.y - 0.45 },
-        )
+      if (keeper && (!r || after <= 0 || (r.fielderIndex === 0 && !r.throwTime && r.fieldPoint))) {
+        keep(player, g, after)
         return
       }
       if (bowler && time < 0.4) {
@@ -445,29 +485,47 @@ export class World {
           }
         }
         if (r.receiverIndex === j && r.throwTime != null) {
-          const targetZ = 10.06 * r.throwEnd
-          const distance = Math.hypot(field[j].x, field[j].z - targetZ)
-          const progress = clamp(
-            (after - 0.15) / Math.min(Math.max(0.1, r.duration - 0.33), 0.26 + distance / 5.4),
-          )
-          const facing = Math.atan2(-landing.x, targetZ - landing.z)
           const over = r.collectPoint
-          x = mix(field[j].x, over.x + 0.63 * Math.sin(facing), progress)
-          z = mix(field[j].z, targetZ + 0.63 * Math.cos(facing), progress)
-          yaw = progress < 1 ? Math.atan2(field[j].x, field[j].z - targetZ) : facing
-          action = progress < 1 ? 'run' : 'ready'
-          t = after * 2.6
-          if (after > r.duration - 0.41) {
-            action = 'catch'
-            t = clamp((after - r.collectTime + 0.24) / 0.4)
-            opts = { height: 0.33 - 0.24 * smooth((after - r.collectTime) / (r.duration - r.collectTime)) }
+          const distance = Math.hypot(field[j].x, field[j].z - over.z)
+          const progress = clamp(
+            (after - 0.15) / Math.min(Math.max(0.1, r.collectTime - 0.39), 0.26 + distance / 5.4),
+          )
+          const facing = Math.atan2(over.x - landing.x, over.z - landing.z)
+          const reach = 0.63 * player.root.scale.z
+          // Carry the ball across to the stumps in the same two hands
+          // that receive the throw. Stay extended until the bails break.
+          const glove = after > r.collectTime ? r.at(after) : over
+          x = mix(field[j].x, glove.x + reach * Math.sin(facing), progress)
+          z = mix(field[j].z, glove.z + reach * Math.cos(facing), progress)
+          const runYaw = Math.atan2(field[j].x, field[j].z - over.z)
+          const plant = smooth((progress - 0.77) / 0.23)
+          yaw = runYaw + Math.atan2(Math.sin(facing - runYaw), Math.cos(facing - runYaw)) * plant
+          action = 'catch'
+          t = 0.6 * clamp((after - r.collectTime + 0.27) / 0.27)
+          opts = { height: glove.y / player.root.scale.y - 0.45 }
+          if (plant === 0) {
+            action = 'run'
+            t = after * 2.6
+          } else if (plant < 1) {
+            opts.from = { action: 'run', t: after * 2.6 }
+            opts.blend = plant
           }
         }
         if (action === 'throw' && after > r.throwTime + 0.53) action = 'idle'
         if (r.wicket && after > r.duration + 0.09) {
+          const elapsed = after - r.duration - 0.09
+          opts = elapsed < 0.22 ? { from: { action, t, opts }, blend: smooth(elapsed / 0.22) } : {}
           action = 'celebrate'
-          t = clamp((after - r.duration - 0.09) * 1.5)
+          t = clamp(elapsed * 1.5)
         }
+      }
+      if (keeper && after < 0.21) {
+        const set = keeperSet(player, g, 0)
+        const blend = smooth((after - 0.035) / 0.175)
+        x = mix(set.x, x, blend)
+        z = mix(set.z, z, blend)
+        yaw *= blend
+        opts = { ...opts, from: set.pose, blend }
       }
       place(player, x, z, yaw, action, t, opts)
     })
@@ -524,6 +582,8 @@ export class World {
     const { ball, ballShadow, ring, trail } = this
     const at = (t) => (r && t >= d.contactTime ? r.at(t - d.contactTime) : d.at(t))
     if (time < 0) this.field[1].hand.getWorldPosition(ball.position)
+    else if (r?.fielderIndex === 0 && !r.throwTime && u > r.fieldTime)
+      this.field[0].hand.getWorldPosition(ball.position)
     else if (r?.throwTime && u > r.fieldTime && u < r.throwTime)
       this.field[r.fielderIndex].hand.getWorldPosition(ball.position)
     else ball.position.copy(at(time))

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Matrix4, Vector3 } from 'three'
 import { createPlayer, walkInOffset } from '../src/players.js'
-import { makeDelivery, resolveShot, stepOut } from '../src/sim.js'
+import { defaultField, makeDelivery, resolveShot, stepOut } from '../src/sim.js'
 import { World } from '../src/world.js'
 
 test('the ball leaves the bowling hand at the start of the simulated flight', () => {
@@ -741,5 +741,57 @@ test('the batting sleeves, towelling and glove panels share one small print with
         assert.ok(new Set(uv.array).size > 3)
       }
     } else assert.ok(arms.every((mesh) => !mesh.material.map))
+  }
+})
+
+test('the keeper reads the flight square, gathers both ways and stays with the bails', () => {
+  const keeper = actor('keeper', 1, 1)
+  const world = {
+    striker: actor('batter', 1, 1),
+    partner: actor('batter', -1, 1),
+    ump: actor('umpire', 1, 1),
+    field: [keeper],
+  }
+  const gloves = keeper.root.children.filter((m) => m.name === 'hand')
+  for (const options of [
+    { seed: 589 },
+    { seed: 2, hand: -1 },
+    { seed: 12, hand: -1 },
+    { seed: 23, style: 'spin', charge: true },
+    { seed: 1, timing: 0, aim: -1.602 },
+  ]) {
+    let d = makeDelivery(options)
+    if (options.charge) d = stepOut(d)
+    const field = defaultField(d.keeperZ, d.hand)
+    const shot = options.timing == null ? null : { type: 'drive', timing: 0, aim: options.aim }
+    const r = resolveShot({ delivery: d, fielders: field, ...shot })
+    const receiving = r.receiverIndex === 0
+    assert.equal(receiving, !!shot)
+    if (!receiving) assert.equal(r.fielderIndex, 0)
+    if (options.charge) assert.ok(r.stumping)
+    const take = receiving ? r.collectTime : r.fieldTime
+    const frame = (after, replay = true) => {
+      const g = { d, field, shot, time: d.contactTime + after, r: replay || after >= 0 ? r : null }
+      World.prototype.players.call(world, g, after, after)
+      return gloves.map((m) => m.getWorldPosition(new Vector3()))
+    }
+    for (const scale of [0.961, 1.039]) {
+      keeper.root.scale.setScalar(scale)
+      const live = frame(-0.02, false)
+      frame(r.duration + 0.21)
+      frame(-0.02).forEach((p, i) => assert.ok(p.distanceTo(live[i]) < 1e-7))
+      let previous = frame(-0.01)
+      for (let ms = -8; ms <= 1000 * (r.duration + 0.32); ms += 2) {
+        const hands = frame(ms / 1000)
+        hands.forEach((p, i) => assert.ok(p.distanceTo(previous[i]) < 0.052, 'glove jump at ' + ms))
+        previous = hands
+      }
+      for (let i = 0; i <= 20; i++) {
+        const time = take + (r.duration - take) * (i / 20)
+        frame(time)
+        if (!receiving) assert.ok(Math.abs(keeper.root.rotation.y) < 0.4)
+        assert.ok(keeper.hand.getWorldPosition(new Vector3()).distanceTo(r.at(time)) < 1e-6)
+      }
+    }
   }
 })
