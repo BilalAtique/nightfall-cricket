@@ -65,6 +65,20 @@ async function innings(batting) {
       await tap('step:-1')
       assert.match(await position(), /8 ms before/i)
       await tap('angle')
+      await snap('grip')
+      assert.match(await button('angle').innerText(), /grip/i)
+      const slider = page.locator('#scrub')
+      const prior = await slider.inputValue()
+      const scrub = (time) =>
+        slider.evaluate((el, t) => {
+          el.value = t
+          el.dispatchEvent(new Event('input'))
+        }, time)
+      await scrub(await slider.getAttribute('min'))
+      assert.match(await position(), /970 ms before/i)
+      await snap('guard')
+      await scrub(prior)
+      await tap('angle')
       await snap('front')
       await tap('step:1')
       assert.equal(await position(), atBat)

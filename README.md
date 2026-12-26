@@ -1,4 +1,4 @@
-# Nightfall Cricket 1.2
+# Nightfall Cricket 1.3
 
 An original offline 3D cricket game for Android, with a standalone desktop edition. Six fictional teams play at Crescent Oval, Willow Park and Harbour End. Each venue has daylight and floodlit conditions. No accounts, ads, network permissions or downloads after installation.
 
@@ -6,7 +6,7 @@ An original offline 3D cricket game for Android, with a standalone desktop editi
 
 Install **Nightfall-Cricket.apk** on Android and hold the phone sideways. The APK is a local debug-signed build. It targets Android 15 and declares Android 8 as the minimum. It needs an up-to-date Android System WebView with hardware-accelerated WebGL 2. If the game feels slow, select **Settings → Graphics → Smooth**. Use **Detail** on faster devices.
 
-If version 1.0 or 1.1 is already installed from the same build machine, install 1.2 over it to keep the local save. Uninstalling erases saved games and records. Highlights saved in 1.1 keep the original shot physics. Version 1.0 did not save highlights.
+If version 1.0, 1.1 or 1.2 is already installed from the same build machine, install 1.3 over it to keep the local save. Uninstalling erases saved games and records. Highlights saved in 1.1 keep the original shot physics. Version 1.0 did not save highlights.
 
 On desktop, open the standalone **index.html** in Chrome. Art, fonts, sound and code are embedded. Local file saves depend on browser storage permissions. The Android and desktop editions keep separate records.
 
@@ -41,7 +41,7 @@ Open the field control for presets or drag any of the nine white markers. Tap **
 
 Tap the score for batting, bowling, partnerships and fall of wickets. Switch innings with the tabs and scroll the table to see all players. Tap **Wagon wheel** to cycle through the pitch map and run graph. Extras off illegal deliveries increase the score without advancing the over.
 
-After any attempted stroke, tap **Bat cam** for a paused view at the batting plane. Use the arrows to step 1/120 second, drag the slider back to see the pickup or tap **Path** to toggle the trace of the blade. Cycle **Side → Front → Behind → Blade** to inspect the grip, footwork and contact. Playback pauses again at the ball and at the end of the stroke. Tap **Done** to return to the result.
+After any attempted stroke, tap **Bat cam** for a paused view at the batting plane. Use the arrows to step 1/120 second, drag the slider back to see the pickup or tap **Path** to toggle the trace of the blade. Cycle **Side → Grip → Front → Behind → Blade**. **Grip** follows both hands from the last guard tap through the backlift and wrist roll. **Blade** shows the contact point and raised ball seam. Playback pauses again at the ball and at the end of the stroke. Tap **Done** to return to the result.
 
 After each delivery, tap **Replay**. Scrub the slider, cycle the camera from Side to End on, Aerial and Crease, or change playback speed. **Tracking** shows the ball path with an optional side view. A dashed line after impact is a projection. LBW checks explain the decision. **Run check** and **Stump check** let you step through the crease decision a frame at a time. These tools do not change the score.
 

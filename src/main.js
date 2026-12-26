@@ -236,6 +236,7 @@ function nextBall(intro = false, repeat = null) {
     stroke: m.stroke || 'auto',
     phase: intro || entry ? 'intro' : 'setup',
     intro: entry ? 2.28 : 0,
+    guardStart: clock,
     time: -1.42,
     field:
       !batting && plan === 'custom'
@@ -510,7 +511,7 @@ function replay(mode = 'full') {
   const min = check
     ? Math.max(d.contactTime + (r.throwTime ?? 0), g.time - 0.46)
     : technique
-      ? Math.max(0, g.time - 0.62)
+      ? g.time - 0.97
       : 0
   const running = r.runningRuns > 0 || r.wicket === 'Run out'
   const max =
@@ -572,6 +573,7 @@ function freeze(value) {
 function openPlay() {
   if (g.phase !== 'intro') return
   g.phase = 'setup'
+  g.guardStart = clock
   drawControls()
   scene.render(g, 0, clock)
 }
@@ -919,7 +921,7 @@ function dispatch(cmd) {
   if (op === 'release') return release()
   if (op === 'skip' && g.phase === 'flight') return finish()
   if (op === 'freeze') {
-    if (g.technique && g.frozen && g.time >= Number($('scrub').max)) seek(0)
+    if (g.technique && g.frozen && g.time >= Number($('scrub').max)) seek(Number($('scrub').min))
     return freeze(!g.frozen)
   }
   if (op === 'path' && g.technique) {
@@ -929,7 +931,7 @@ function dispatch(cmd) {
   }
   if (op === 'angle') {
     g.angle = g.technique
-      ? { side: 'front', front: 'behind', behind: 'blade', blade: 'side' }[g.angle]
+      ? { side: 'grip', grip: 'front', front: 'behind', behind: 'blade', blade: 'side' }[g.angle]
       : { side: 'end', end: 'aerial', aerial: 'crease', crease: 'side' }[g.angle]
     play.querySelector('[data-do="angle"]').outerHTML = btn(
       'angle',

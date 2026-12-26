@@ -103,3 +103,66 @@ test('leaving the crease starts at the actual follow-through, even when seeking 
   player.pose('run', 0.08, { from, blend: 0.5 })
   assert.ok(toe().distanceTo(midway) < 1e-6)
 })
+
+test('the wrists meet the glove heels and both hands stay on the handle throughout the stroke', () => {
+  const heels = [new Vector3(-0.055, 0.021, -0.036), new Vector3(-0.041, 0.011, 0.049)]
+  for (const hand of [1, -1])
+    for (const detail of ['high', 'low']) {
+      const player = createPlayer({ role: 'batter', hand, detail })
+      player.root.scale.set(hand * 0.98, 0.98, 0.98)
+      const bat = player.batTip.parent
+      const parts = (name) => player.root.children.filter((m) => m.name === name)
+      const gloves = parts('hand')
+      const forearms = parts('forearm')
+      function check(holding = true) {
+        for (let i = 0; i < 2; i++) {
+          const wrist = forearms[i].localToWorld(new Vector3(0, 0.348, 0))
+          const heel = gloves[i].localToWorld(heels[i].clone())
+          assert.ok(wrist.distanceTo(heel) < 1e-6, 'wrist must land at the heel of the glove')
+          if (!holding) continue
+          const centre = bat.worldToLocal(gloves[i].getWorldPosition(new Vector3()))
+          assert.ok(centre.distanceTo(new Vector3(0, i ? -0.054 : 0.054, 0)) < 1e-6, 'hand slid off its grip')
+          // Sample the forearm up to the wrist wrap against the finite shaft.
+          for (let y = 0.02; y <= 0.32; y += 0.02) {
+            const p = bat.worldToLocal(forearms[i].localToWorld(new Vector3(0, y, 0)))
+            const distance = Math.hypot(p.x, p.z, Math.max(0, Math.abs(p.y) - 0.148))
+            assert.ok(distance > 0.05, 'forearm crosses the handle')
+          }
+        }
+      }
+      for (const t of [0, 0.43, 0.62, 0.72, 1]) {
+        player.pose('walkIn', t)
+        check(t >= 0.72)
+      }
+      for (const [type, x, y, aim] of [
+        ['drive', 0.32, 0.45, 0],
+        ['defend', 0.31, 0.23, 0],
+        ['sweep', 0.31, 0.51, -1.34],
+        ['pull', 0.21, 1.04, -1.27],
+        ['cut', 0.75, 1.02, 1.3],
+      ]) {
+        for (let n = 0; n <= 40; n++) {
+          player.pose('shot', n / 40, { type, aim, contact: { x, y, z: -0.65 } })
+          check()
+        }
+      }
+    }
+})
+
+test('guard taps lift the toe between beats and settle on the same frame in replay', () => {
+  const d = makeDelivery({ seed: 7 })
+  const player = createPlayer({ role: 'batter' })
+  const toe = (phase, u, clock) => {
+    const p = battingPose({ d, phase, guardStart: 5.48 }, u, player.root.scale, clock)
+    player.pose(p.action, p.t, p.opts)
+    return player.batTip.getWorldPosition(new Vector3())
+  }
+  player.pose('walkIn', 1)
+  const grounded = player.batTip.getWorldPosition(new Vector3())
+  const first = toe('setup', -2, 5.48)
+  assert.ok(first.distanceTo(grounded) < 1e-6)
+  const raised = toe('setup', -2, 5.81)
+  assert.ok(first.y < 0.025 && raised.y > first.y + 0.04 && raised.y < 0.18)
+  assert.ok(first.distanceTo(toe('setup', -2, 6.14)) < 1e-6)
+  assert.ok(toe('active', -0.97, 14.3).distanceTo(toe('flight', -0.97, 0.8)) < 1e-6)
+})

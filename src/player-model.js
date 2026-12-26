@@ -1360,6 +1360,12 @@ function sleeve(upper, lower, kit, sign) {
         [0.3, 0.041, 0.037],
         [0.314, 0.039, 0.037, 0, 0, 0.78],
         [0.32, 0.036, 0.035, 0, 0, 0.65],
+        ...(kit.role === 'batter'
+          ? [
+              [0.338, 0.032, 0.031, 0, 0, 0.63],
+              [0.348, 0.025, 0.026, 0, 0, 0.51],
+            ]
+          : []),
       ],
       14,
     )
@@ -1409,11 +1415,202 @@ function sleeve(upper, lower, kit, sign) {
   )
 }
 
-function glove(part, kit, sign) {
+// Sections in millimetres: centre, finger half-width, leather thickness on
+// the gripping side, padded depth on the knuckle side. The frame follows
+// each joint independently, including the thumb's opposing curl.
+function gloveSection(part, rows, sign, kind, segments) {
+  const points = rows.map(([x, y, z]) => new V(x, y, z * sign))
+  const frames = points.map((p, i) => {
+    // At the wrist the sleeve may enter at any angle. Keep the broad
+    // knuckle panel on a single axis so it doesn't fold over at the heel.
+    const tangent =
+      kind === 'palm'
+        ? new V(1, 0, sign < 0 ? 0.08 : -0.22).normalize()
+        : points[Math.min(i + 1, points.length - 1)]
+            .clone()
+            .sub(points[Math.max(i - 1, 0)])
+            .normalize()
+    const outside = new V(-tangent.z, 0, tangent.x)
+      .normalize()
+      .multiplyScalar(kind === 'thumb' ? -sign : sign)
+    const side = new V().crossVectors(tangent, outside)
+    return { p, outside, side }
+  })
+  const point = (j, angle, raise = 0, ao = 1, color) => {
+    const { p, outside, side } = frames[j]
+    const [, , , half, inner, outer] = rows[j]
+    const c = Math.cos(angle),
+      s = Math.sin(angle)
+    const depth = c * (c > 0 ? outer : inner > 0 ? inner + 2.6 : 0) + raise
+    const v = p
+      .clone()
+      .addScaledVector(outside, depth)
+      .addScaledVector(side, s * half)
+    // Compress the leather against the 35 mm grip.
+    const press = Math.max(1, 17.25 / Math.max(1, Math.hypot(v.x, v.z)))
+    return [v.x * 0.001 * press, v.y * 0.001, v.z * 0.001 * press, ao, color]
+  }
+  part.strip(
+    rows.length,
+    segments,
+    ice,
+    (u, j) => {
+      const angle = u * TAU
+      const light = Math.cos(angle)
+      return point(j, angle, 0, 0.71 + 0.1 * light, light < -0.05 ? '#e0c59a' : ice)
+    },
+    true,
+  )
+  return point
+}
+
+function battingGlove(part, kit, sign) {
+  const { low, primary, secondary, shadeKit } = kit
+  const top = sign === -1
+  // The two heels sit on opposite sides of the handle. Carry each well
+  // inside its forearm cuff so the wrist stays covered as the elbows roll.
+  const [x, y, z] = top ? [-55, 21, 36] : [-41, 11, 49]
+  const palm = gloveSection(
+    part,
+    [
+      [x - 22, y + 6, z + 12, 0, 0, 0],
+      [x - 17, y + 4, z + 8, 25, 24, 24],
+      [x - 5, y, z + 2, 32, 29, 27],
+      [top ? -43 : -34, 7, top ? 33 : 41, 40, 26, 23],
+      [-24, 1, top ? 32 : 35, 45, 30, 21],
+      [-12, -1, 31, 48, 17, 19],
+      [1, -4, 32, 48, 15, 15],
+      [10, -4, 31, 38, 10, 9],
+      [14, -4, 30, 0, 0, 0],
+    ],
+    sign,
+    'palm',
+    low ? 7 : 14,
+  )
+
+  // Mold the leather over the backs of the metacarpals, then split the
+  // finger plates at the first and second joints. Pads settle into the
+  // suede at the edges, exposing the flex grooves between adjacent plates.
+  function cushion(point, start, end, from, to, rise, color, n = 6) {
+    part.strip(end - start + 1, n, color, (u, j) => {
+      const t = j / (end - start)
+      const edge = Math.max(Math.abs(u * 2 - 1), Math.abs(t * 2 - 1)) ** 4
+      const angle = from + (to - from) * (u + (0.5 - u) * 0.13 * (2 * t - 1) ** 4)
+      return point(start + j, angle, rise * (1 - edge) - 1, 1 - 0.34 * edge)
+    })
+  }
+  if (!low) {
+    cushion(palm, 2, 7, -1.41, 1.36, 6, ivory, 12)
+    cushion(palm, 2, 6, -0.85, 0.85, 10, primary, 10)
+    for (const [start, color] of [
+      [0.2, secondary],
+      [0.52, ivory],
+    ]) {
+      part.strip(2, 8, color, (u, j) => {
+        const angle = 1.13 * (u - 0.5)
+        const a = palm(3, angle, 10.5),
+          b = palm(4, angle, 11.1)
+        const f = start + 0.18 * j + 0.22 * Math.abs(2 * u - 1)
+        return a.slice(0, 3).map((v, k) => v * (1 - f) + b[k] * f)
+      })
+    }
+  }
+  // The four fingers pass from the palm over the off-side edge of the
+  // handle, bend around the shaft, then tuck their tips under the thumb.
+  // The little finger closes earlier, the index rides up into the web.
+  for (let i = 0; i < 4; i++) {
+    const y = [top ? 36 : 38, 12, -13, top ? -37 : -35][i],
+      w = [12.3, 12.5, 11.8, 10.4][i]
+    const short = [1, 0, 1, 5][i],
+      fall = [0, 1, 3, 4][i]
+    const arc = [
+      [-14, y - 2, 31, w * 0.38, 5, 5],
+      [1, y + 2, 32, w * 1.08, 14, 16],
+      [13 - short * 0.35, y, 31, w, 14, 16],
+      [23 - short * 0.3, y - 2, 24, w, 13, 14],
+      [29 - short * 0.3, y - 4, 14, w, 12, 12],
+      [31 - short * 0.23, y - 6, 4, w, 13, 13],
+      [29, y - 7, -8, w, 12, 12],
+      [22 + short * 0.5, y - 7, -19 + short * 0.77, w * 0.96, 11, 10],
+      [13 + short, y - 7 + fall, -25 + short * 0.5, w * 0.92, 10, 9],
+      [2 + short * 1.8, y - 7 + fall, -28 + short * 0.34, w * 0.86, 10, 8],
+      [-9 + short * 1.9, y - 6 + fall, -26, w * 0.86, 9, 9],
+      [-17 + short * 1.85, y - 4 + fall, -21 - short * 0.7, w * 0.8, 9, 8],
+      [-22 + short * 1.6, y - 2 + fall, -15 - short * 1.3, w * 0.61, 6, 6],
+      [-25 + short * 1.7, y + fall, -10 - short * 1.6, 0, 0, 0],
+    ]
+    const finger = gloveSection(
+      part,
+      low ? arc.filter((_, j) => j % 2 || j === 0) : arc,
+      sign,
+      'finger',
+      low ? 5 : 8,
+    )
+    if (!low) {
+      cushion(finger, 0, 4, -1.31, 1.31, 7, ivory)
+      cushion(finger, 4, 8, -1.27, 1.27, 5.5, ivory)
+      cushion(finger, 8, 12, -1.23, 1.23, 4, ice, 4)
+      for (const [j, depth] of [
+        [4, 1.1],
+        [8, 0.9],
+      ]) {
+        part.strip(2, 5, '#75828c', (u, k) => {
+          const angle = (u - 0.5) * 1.71
+          const a = finger(j, angle, depth),
+            b = finger(j + 1, angle, depth + 5)
+          return a.slice(0, 3).map((v, c) => v + (b[c] - v) * 0.16 * k)
+        })
+      }
+      const band = (color, start, width) => {
+        part.strip(2, 4, color, (u, j) => {
+          const angle = (u - 0.5) * 1.61
+          const a = finger(1, angle, 6),
+            b = finger(2, angle, 6.8)
+          const f = start + width * j
+          return a.slice(0, 3).map((v, k) => v + (b[k] - v) * f)
+        })
+      }
+      band(i === 0 ? secondary : shadeKit, 0.31, 0.25)
+      band(ice, 0.63, 0.08)
+      if (i === 0) {
+        // The binding of the index curves away from the thumb to form
+        // the two arms of the V around the top of the grip.
+        part.strip(5, 1, '#947651', (u, j) => finger(j + 1, -sign * (1.38 - 0.042 * j) + u * 0.1, 1.9))
+      }
+    }
+  }
+
+  // Opposing thumb. Its web crosses the base of the index, then the two
+  // phalanges run obliquely over the curled fingers on the other side.
+  const thumb = gloveSection(
+    part,
+    [
+      [-40, 17, 32, 14, 12, 12],
+      [-36, 24, 21, 20, 18, 17],
+      [-33, 32, 7, 17, 15, 16],
+      [-31, 35, -8, 15, 15, 14],
+      [-25, 36, -21, 14, 13, 13],
+      [-17, 33, -32, 14, 12, 13],
+      [-7, 27, -40, 13, 11, 12],
+      [4, 20, -43, 12, 11, 11],
+      [11, 15, -42, 8, 8, 8],
+      [15, 12, -41, 0, 0, 0],
+    ],
+    sign,
+    'thumb',
+    low ? 6 : 10,
+  )
+  if (!low) {
+    cushion(thumb, 0, 4, -1.28, 1.23, 6, ivory)
+    cushion(thumb, 4, 8, -1.29, 1.29, 5, ivory)
+    part.strip(2, 5, secondary, (u, j) => thumb(5 + j, (u - 0.5) * 1.58, 5))
+    // Bound the inside of the thumb web with a stitched leather gusset.
+    part.strip(6, 1, '#947651', (u, j) => thumb(j + 1, sign * (1.19 + 0.32 * (j / 5) ** 2) + u * 0.113, 1.9))
+  }
+}
+
+function keeperGlove(part, kit, sign) {
   const { primary, secondary, shadeKit } = kit
-  // Work around the grip, with the left glove higher up the handle. The
-  // index fingers face one another. Offset the heel of each hand so that
-  // its forearm can enter at a different angle throughout the swing.
   const palm = sign === 1 ? 1.16 : -0.86
   const point = (arc, y, r, light = 1) => [r * Math.sin(arc + palm), y, r * Math.cos(arc + palm), light]
   const seam = '#7a8995',
@@ -1637,12 +1834,13 @@ function arms(root, kit, sign) {
     )
   }
   const fingers = official && sign === 1 && !low ? new Part() : c
-  const merged = low && !official
+  const merged = low && !official && kit.role !== 'batter'
   const hand = merged ? b : c,
     h = merged ? 0.32 : 0
-  if (padded) {
+  if (kit.role === 'batter') battingGlove(hand, kit, sign)
+  else if (padded) {
     if (low) hand.oval(ice, 0, h, 0, 0.056, 0.051, 0.065, n, 5)
-    else glove(hand, kit, sign)
+    else keeperGlove(hand, kit, sign)
   } else if (official && low) {
     hand.oval(skin, 0, 0, 0, 0.044, 0.056, 0.036, n, 5)
     hand.oval(skin, sign * 0.036, 0.005, -0.019, 0.017, 0.034, 0.018, 8, 4)

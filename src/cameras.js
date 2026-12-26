@@ -7,7 +7,7 @@ const target = new Vector3()
 // Field cameras occupy fixed positions around the rope. Pan to the play,
 // widen on a long throw and cut to the crease in a close race. The camera
 // depends only on delivery time so a paused replay can be scrubbed backwards.
-export function cameraFor(g, u, pos, signal, from, to, head) {
+export function cameraFor(g, u, pos, signal, from, to, head, grip) {
   const { batting, replay, r, angle, prefs } = g
   const hand = g.d.hand ?? 1
   const high = prefs.camera === 'wide'
@@ -28,6 +28,13 @@ export function cameraFor(g, u, pos, signal, from, to, head) {
   // Keep the striker and crease fixed while comparing frames of a shot.
   if (g.technique) {
     const z = 9.05 - (g.d.advance || 0)
+    if (angle === 'grip') {
+      // A level horizon leaves the hands free to rotate around the handle.
+      grip.getWorldPosition(to)
+      from.set(to.x + hand * 1.18, to.y + 0.25, to.z - 1.17)
+      to.y -= 0.031
+      return 22.5
+    }
     if (angle === 'blade') {
       // Hold the point of impact for individual frames. Widen to show the
       // feet and hands as the player scrubs away from the ball.

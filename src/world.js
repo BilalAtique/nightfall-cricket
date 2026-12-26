@@ -1,7 +1,7 @@
 import { createBatPath } from './bat-path.js'
 import { battingPose } from './batting.js'
 import { cameraFor } from './cameras.js'
-import { scatter, ballMaterial, fieldShadows } from './effects.js'
+import { scatter, createBall, fieldShadows } from './effects.js'
 import * as T from 'three'
 import { createGround } from './ground.js'
 import { stance, bats } from './lineup.js'
@@ -33,13 +33,7 @@ function texture() {
   return new T.CanvasTexture(canvas)
 }
 function markers(scene) {
-  const ball = new T.Mesh(new T.SphereGeometry(0.036, 24, 16), ballMaterial())
-  const seam = new T.Mesh(
-    new T.TorusGeometry(0.035, 0.002, 4, 32),
-    new T.MeshBasicMaterial({ color: 0x947a59 }),
-  )
-  seam.rotation.x = PI / 2
-  ball.add(seam)
+  const ball = createBall()
   scene.add(ball)
   const halo = new T.Sprite(
     new T.SpriteMaterial({
@@ -479,6 +473,7 @@ export class World {
       this.camPos,
       this.look,
       this.striker.head,
+      this.striker.batTip.parent,
     )
     cam.position.copy(this.camPos)
     cam.lookAt(this.look)
@@ -530,11 +525,12 @@ export class World {
       !(g.phase === 'result' && (this.signal(g) || r?.throwTime)) &&
       !(r?.fielderIndex >= 0 && !r.throwTime && u > (r.stumping ? r.duration : r.fieldTime) + 0.03)
     const rev = d.style === 'spin' ? 2 * Math.PI * 23 : 2 * Math.PI * 12
+    ball.setWear(d.wear)
     ball.rotation.set((time - Math.max(0, u) * 0.44) * rev, 0.34 * d.direction, 0.45)
     const magnification = Math.tan((this.camera.fov * PI) / 360)
     const minimum = g.replay ? 0.178 : 0.244
     ball.scale.setScalar(Math.max(1, pos.distanceTo(this.camera.position) * magnification * minimum))
-    this.halo.material.opacity = g.replay ? 0.16 : time < 0 ? 0.12 : 0.47
+    this.halo.material.opacity = g.technique ? 0 : g.replay ? 0.16 : time < 0 ? 0.12 : 0.47
     ballShadow.visible = ball.visible && pos.y < 7
     ballShadow.position.set(pos.x, 0.028, pos.z)
     const size = 0.16 + Math.min(pos.y, 3) * 0.08

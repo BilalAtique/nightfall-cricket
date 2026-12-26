@@ -13,8 +13,16 @@ export function battingPose(g, u, scale, clock) {
   const lift = distance ? -0.78 : start - 0.35
   const z = 9.3 - (d.advance || 0)
   if (g.phase === 'setup' || u < lift) {
-    const breath = g.phase === 'setup' ? 1 : 1 - smooth((u - lift + 0.25) / 0.25)
-    return { z: 9.3, action: 'stance', t: clock, opts: { breath } }
+    // Let the player tap twice while waiting. As the bowler approaches,
+    // settle on delivery time so a replay always shows the same pickup.
+    const elapsed = Math.max(0, clock - (g.guardStart ?? 0))
+    const phase = (elapsed + 0.46) % 3.35
+    const tap = (at) => 1 - smooth(Math.abs(phase - at) / 0.31)
+    const idle = 0.32 * (1 - tap(0.46) - tap(1.12))
+    const breath = g.phase === 'setup' ? 1 : 1 - smooth((u + 1.52) / 0.48)
+    const set = 0.32 * smooth((lift - u) / 0.33)
+    const ready = idle * breath + set * (1 - breath)
+    return { z: 9.3, action: 'stance', t: elapsed, opts: { breath, ready } }
   }
   if (u < start) {
     const t = clamp((u - lift) / (start - lift))
