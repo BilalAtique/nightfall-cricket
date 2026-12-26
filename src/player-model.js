@@ -1061,14 +1061,20 @@ function battingPad(part, { primary, secondary, shadeKit }, sign) {
     [0.422, 0.088, 0.048, 0.064],
     [0.427, 0.068, 0.032, 0.065],
   ]
+  // Curve the instep up above the laces on a deeply flexed ankle.
+  const cuff = (y) => y - 0.047 * Math.max(0, (y - 0.29) / 0.138)
   part.loft(
     '#bcc9d1',
-    [[-0.081, 0, 0, 0, 0.077], ...shell.map(([y, w, d, z]) => [y, w, d, 0, z]), [0.428, 0, 0, 0, 0.065]],
+    [
+      [-0.081, 0, 0, 0, 0.077],
+      ...shell.map(([y, w, d, z]) => [cuff(y), w, d, 0, z]),
+      [cuff(0.428), 0, 0, 0, 0.065],
+    ],
     14,
   )
   function surface(theta, y, extra, light = 1) {
     const [w, d, z] = section(shell, y)
-    return [(w + extra * 0.26) * Math.sin(theta), y, z + (d + extra) * Math.cos(theta), light]
+    return [(w + extra * 0.26) * Math.sin(theta), cuff(y), z + (d + extra) * Math.cos(theta), light]
   }
   // Narrow canes of closed-cell foam under stitched covers. Keep the
   // channels rounded at the top where they tuck beneath the knee roll.

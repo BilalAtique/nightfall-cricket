@@ -314,14 +314,16 @@ function batting(rig, t, opts) {
       0.018 * loaded +
       0.016 * back -
       (cut ? 0.05 * rotate : 0) +
-      0.034 * rise * ramp(x, 0.5, 0.85),
+      0.034 * rise * ramp(x, 0.5, 0.85) -
+      0.067 * kneel * (1 - ramp(x, -0.24, 0.014)),
     mix(pickup.y, 0.797 - 0.123 * low + 0.038 * high, transfer) +
       0.038 * rise +
       0.009 * loaded +
       follow * (block ? 0.009 : 0.054 + 0.069 * low) -
-      kneel * (0.205 - 0.098 * low + follow * 0.038),
+      kneel * (0.232 - 0.13 * low + 0.013 * ramp(x, 0.55, 0.78) + follow * (0.004 + 0.09 * low)),
     mix(pickup.z, depth, transfer) -
       0.031 * rise -
+      0.066 * kneel * (1 - ramp(x, -0.22, 0.08)) -
       (cut ? 0.255 : 0.042) * rotate +
       (0.006 + 0.047 * back) * loaded,
     pickup.yaw -
@@ -373,6 +375,12 @@ function batting(rig, t, opts) {
       kneel,
     )
     .normalize()
+  if (sweep) {
+    // Dig out a skidding ball with a steeper blade so the inside
+    // edge clears the turf before contact.
+    const lowSweep = 1 - ramp(y, 0.055, 0.115)
+    strike.lerp(v(0.272 + 0.178 * ramp(x, 0.85, 1.16), -0.954, -0.13).normalize(), lowSweep).normalize()
+  }
   let spot = mix(
     mix(
       0.56 + 0.15 * low,
@@ -382,7 +390,7 @@ function batting(rig, t, opts) {
         0.038 * ramp(y, 1.758, 1.863) * ramp(x, 0.393, 0.82),
       high,
     ),
-    0.338 + 0.362 * low,
+    0.338 + 0.362 * low + 0.148 * ramp(x, 0.89, 1.16) * (1 - low),
     kneel,
   )
   // Bring the handle through in front of the pad on a drive or block.
@@ -449,11 +457,11 @@ function batting(rig, t, opts) {
   // height from the toe first so the ground constraint in hold() never
   // has to move the bat off the ball at impact.
   const ballOffset = 0.017 + radius
-  if (!cross && y < 0.23) {
+  if ((!cross || sweep) && y < 0.23) {
     const drop = toeDrop(-strike.y, v().crossVectors(strike, normal).y, normal.y)
     const height = drop + normal.y * ballOffset
-    const grounded = clamp((height + 0.005 - y) / -strike.y, 0.56, 0.718)
-    spot = mix(grounded, spot, ramp(y, 0.12, 0.23))
+    const grounded = clamp((height + 0.005 - y) / -strike.y, sweep ? 0.338 : 0.56, sweep ? 0.72 : 0.718)
+    spot = mix(sweep ? Math.max(spot, grounded) : grounded, spot, ramp(y, 0.12, 0.23))
   }
   const hands = v(x, y, z).addScaledVector(strike, -spot).addScaledVector(normal, -ballOffset)
   const finish = block
@@ -534,6 +542,13 @@ function batting(rig, t, opts) {
     [0.744, finishPitch, finishBank, block ? face : -0.247],
     [1, block ? pitch : finishPitch + 0.214, finishBank, block ? face : -0.223],
   ])
+  if (sweep) {
+    // Start the turn in front of the back knee on a leg-side sweep.
+    const around = ramp(t, 0.356, 0.406) * (1 - ramp(t, 0.406, 0.45)) * (1 - ramp(x, 0.06, 0.45))
+    motion.x += 0.78 * around
+    motion.y += 0.24 * around
+    grip.z -= 0.105 * around
+  }
   // Carry the hands with the chest until the bat starts down. Otherwise
   // the top arm straightens and the bottom wrist folds under the handle.
   const gather = loaded * (1 - ramp(t, 0.23, 0.374))
@@ -641,7 +656,7 @@ function batting(rig, t, opts) {
     elbows[1] -= 1.89 * pose
   }
   const direction = bladeDirection(motion.x, motion.y)
-  hold(rig, grip, direction, motion.z, elbows, reach, twist, !cross)
+  hold(rig, grip, direction, motion.z, elbows, reach, twist, !cross || sweep)
   const lead = backFoot ? ramp(t, 0.232, 0.408) : stride
   // Open the stride across the leg-side line. A straight step into a
   // wide ball leaves the knee and shin directly in the bat's path.
@@ -657,23 +672,31 @@ function batting(rig, t, opts) {
   leg(
     rig,
     0,
-    mix(frontBoot.x, frontX, lead) - 0.137 * kneel,
+    mix(frontBoot.x, frontX, lead) - 0.181 * kneel,
     (backFoot ? 0.034 : 0.079) * Math.sin(PI * lead),
     mix(frontBoot.z, frontZ, lead) - 0.061 * kneel,
-    mix(frontBoot.yaw, cut ? -0.6 : -0.182 + 0.62 * legSide, lead) + 0.104 * kneel,
+    mix(frontBoot.yaw, cut ? -0.6 : -0.182 + 0.62 * legSide, lead) + 0.623 * kneel,
   )
   // Delay the rear knee turning in until the blade is past the pad.
+  const yaw =
+    mix(backBoot.yaw, -1.188, hit) -
+    0.22 * legSide * hit * (1 - follow) +
+    (block ? 0.084 : 0.551) * follow +
+    (1.012 - 0.45 * follow) * kneel
+  const heel = -0.146 * hit - (block ? 0.062 : 0.343) * follow - (0.994 - 0.328 * follow) * kneel
+  // Pivot about the ball of the foot. Project the same point on the
+  // outsole in guard and with the heel up, then offset the ankle.
+  const sole = sweep ? 0.15 * Math.cos(heel) + 0.083 * Math.sin(heel) : 0
   leg(
     rig,
     1,
-    mix(backBoot.x, 0.03, back) + shift * (backFoot ? back : 0.28 * stride) + (cut ? 0.057 * back : 0),
+    sweep
+      ? backBoot.x + sole * Math.sin(yaw) - 0.15 * Math.sin(backBoot.yaw)
+      : mix(backBoot.x, 0.03, back) + shift * (backFoot ? back : 0.28 * stride) + (cut ? 0.057 * back : 0),
     0.066 * Math.sin(PI * back) - 0.021 * kneel,
-    mix(backBoot.z, 0.357, back) + 0.031 * kneel,
-    mix(backBoot.yaw, -1.188, hit) -
-      0.22 * legSide * hit * (1 - follow) +
-      (block ? 0.084 : 0.551) * follow +
-      (1.012 - 0.45 * follow) * kneel,
-    -0.146 * hit - (block ? 0.062 : 0.343) * follow - (0.994 - 0.328 * follow) * kneel,
+    sweep ? backBoot.z + sole * Math.cos(yaw) - 0.15 * Math.cos(backBoot.yaw) : mix(backBoot.z, 0.357, back),
+    yaw,
+    heel,
   )
 
   return { angle: motion.z, elbows, twist, pitch: motion.x, bank: motion.y }
@@ -761,7 +784,7 @@ function advance(rig, t, opts, retreat, recover = false) {
     const boot = i ? backBoot : frontBoot
     const target = [
       boot.x + (i ? 0.044 : -0.024) * lift,
-      (i ? 0.106 : 0.087) * lift,
+      0,
       boot.z,
       boot.yaw + (i ? 0.19 : 0.34) * lift,
       -0.21 * lift,
@@ -770,6 +793,9 @@ function advance(rig, t, opts, retreat, recover = false) {
       target.forEach((x, k) => (target[k] = mix(x, shot.shoes[i][k], second)))
       if (recover) target[1] += 0.032 * lift
     }
+    // Blend the starting stance first so the entire lifting arc survives
+    // the first step back from a missed stroke.
+    target[1] += (i ? 0.106 : 0.087) * lift
     target[2] += (smooth(u) - step) * distance
     leg(rig, i, ...target)
   }

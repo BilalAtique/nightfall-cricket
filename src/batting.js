@@ -77,7 +77,11 @@ export function battingPose(g, u, scale, clock) {
     result?.hit &&
     !result.edge &&
     result.speed &&
-    (shot?.type === 'drive' || shot?.type === 'defend' || shot?.type === 'pull' || shot?.type === 'cut')
+    (shot?.type === 'drive' ||
+      shot?.type === 'defend' ||
+      shot?.type === 'pull' ||
+      shot?.type === 'cut' ||
+      shot?.type === 'sweep')
   ) {
     const lateral = hand * result.speed * Math.sin(result.aim)
     const forward = d.arrivalSpeed + result.speed * Math.cos(result.aim)
@@ -90,8 +94,11 @@ export function battingPose(g, u, scale, clock) {
       // Let the ball clear the bat on a checked stroke. Compare its pace
       // along the swing with the rig's exit speed at the lower blade (m/s).
       const pace = (result.speed / 3.6) * Math.cos(hand * result.aim - deflection * 0.55)
-      const blade = (shot.type === 'defend' ? 5 : 27) * scale.z
-      const rate = Math.max(0.22, clamp(pace / blade))
+      // Sweeps strike nearer the toe on low balls, where the longer
+      // lever moves faster for the same amount of wrist rotation.
+      const sweep = shot.type === 'sweep'
+      const blade = (shot.type === 'defend' ? 5 : sweep ? 40 : 27) * scale.z
+      const rate = Math.max(sweep ? 0.14 : 0.22, clamp(pace / blade))
       elapsed *= rate + (1 - rate) * smooth((elapsed - 0.035) / 0.12)
     }
     return clamp(0.45 + elapsed / 0.63)

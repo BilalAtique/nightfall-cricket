@@ -186,6 +186,17 @@ test('a straight drive presents a vertical blade and extends the front arm beyon
   }
 })
 
+function lowestPoint(mesh) {
+  const vertices = mesh.geometry.attributes.position
+  const point = new Vector3()
+  let low = Infinity
+  mesh.updateWorldMatrix(true, false)
+  for (let i = 0; i < vertices.count; i++) {
+    low = Math.min(low, point.fromBufferAttribute(vertices, i).applyMatrix4(mesh.matrixWorld).y)
+  }
+  return low
+}
+
 test('a yorker meets a grounded blade with the hands and lead elbow in front of the pad', () => {
   for (const hand of [1, -1]) {
     const player = createPlayer({ role: 'batter', hand })
@@ -193,16 +204,6 @@ test('a yorker meets a grounded blade with the hands and lead elbow in front of 
     const front = player.root.getObjectByName('shoe')
     const elbow = player.root.getObjectByName('forearm')
     const bat = player.batTip.parent
-    const vertices = bat.geometry.attributes.position
-    const point = new Vector3()
-    function clearance() {
-      bat.updateWorldMatrix(true, false)
-      let low = Infinity
-      for (let i = 0; i < vertices.count; i++) {
-        low = Math.min(low, point.fromBufferAttribute(vertices, i).applyMatrix4(bat.matrixWorld).y)
-      }
-      return low
-    }
     for (const scale of [0.961, 1.039]) {
       player.root.scale.set(hand * scale, scale, scale)
       for (const line of [-0.18, 0, 0.36]) {
@@ -219,10 +220,10 @@ test('a yorker meets a grounded blade with the hands and lead elbow in front of 
           assert.ok(face.y < (type === 'defend' ? -0.03 : 0.015), 'face opens under the ball')
           assert.ok(top.position.z < front.position.z, 'hands trail the front foot')
           assert.ok(elbow.position.y > top.position.y + 0.14 && elbow.position.z < top.position.z)
-          assert.ok(clearance() < 0.012, 'toe floats above the yorker')
+          assert.ok(lowestPoint(bat) < 0.012, 'toe floats above the yorker')
           for (let ms = -15; ms <= 15; ms++) {
             sample(player, g, ms / 1000)
-            assert.ok(clearance() >= 0, 'an edge of the toe dug into the pitch at ' + ms + ' ms')
+            assert.ok(lowestPoint(bat) >= 0, 'an edge of the toe dug into the pitch at ' + ms + ' ms')
           }
         }
       }
@@ -468,7 +469,7 @@ test('automatic playback shows the last part of a late shot without slowing the 
   assert.equal(battingStep({ ...g, shot: { timing: 0 } }, -0.002, dt, rate), dt * rate)
 })
 
-test('short balls leave the correct side of the blade on cuts and pulls', () => {
+test('the ball leaves the striking face on cuts, pulls and sweeps', () => {
   for (const hand of [1, -1]) {
     const player = createPlayer({ role: 'batter', hand })
     player.root.scale.set(hand * 0.961, 0.961, 0.961)
@@ -476,6 +477,7 @@ test('short balls leave the correct side of the blade on cuts and pulls', () => 
     for (const [type, length, line, aim] of [
       ['cut', 1.25, 0.52, 1.2],
       ['pull', 2.6, 0.15, -1.32],
+      ['sweep', 7.6, 0.52, -1.2],
     ]) {
       const d = makeDelivery({ seed: 19, hand, style: 'pace', speed: 140, length, line: line * hand })
       const shot = { type, aim: aim * hand, timing: 0.042 }
@@ -498,5 +500,91 @@ test('short balls leave the correct side of the blade on cuts and pulls', () => 
         assert.ok(gap * player.root.scale.z >= 0.036, type + ' catches the departing ball')
       }
     }
+  }
+})
+
+test('the sweep pivot stays planted and the pads and willow clear the pitch on low spin', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand, detail: 'high' })
+    const rear = player.root.children.filter((m) => m.name === 'shoe')[1]
+    const pad = player.root.children.filter((m) => m.name === 'shin')[1]
+    const bat = player.batTip.parent
+    for (const type of ['sweep', 'defend']) {
+      const scale = type === 'sweep' ? 1.039 : 0.961
+      player.root.scale.set(hand * scale, scale, scale)
+      const line = type === 'sweep' ? 0.15 : 0.74
+      const d = stepOut(
+        makeDelivery({ seed: 19, hand, style: 'spin', speed: 82, length: 7.5, line: line * hand }),
+      )
+      const shot = { type, timing: 0.042, aim: type === 'sweep' ? -1.2 * hand : 0 }
+      const r = resolveShot({ delivery: d, ...shot })
+      assert.ok(r.hit && !r.edge)
+      const g = { d, shot, r }
+      let pivot
+      for (const ms of [-200, -70, -35, -12, -5, -3, 0, 5, 11, 30, 120, 240, 697]) {
+        sample(player, g, ms / 1000)
+        assert.ok(lowestPoint(bat) >= 0 && lowestPoint(pad) >= 0, type + ' below turf at ' + ms)
+        if (type === 'sweep' && ms < 500) {
+          const sole = rear.localToWorld(new Vector3(0, -0.083, -0.15)).setY(0)
+          pivot ??= sole
+          assert.ok(pivot.distanceTo(sole) < 0.001, 'rear foot slid during the sweep')
+        }
+        if (ms === 0 || ms === 5) {
+          const ball = bat.worldToLocal(new Vector3().copy(r.at(ms / 1000)))
+          const separation = (-ball.z - 0.017) * scale - 0.036
+          assert.ok(ms === 0 ? Math.abs(separation) < 1e-6 : separation > 0)
+        }
+      }
+    }
+  }
+})
+
+test('a low sweep clears the leading knee on the way through', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    player.root.scale.x = hand
+    const bat = player.batTip.parent
+    const pad = player.root.getObjectByName('shin')
+    const vertices = pad.geometry.attributes.position
+    const point = new Vector3()
+    const d = stepOut(
+      makeDelivery({ seed: 19, hand, style: 'spin', speed: 82, length: 7.55, line: -0.35 * hand }),
+    )
+    const shot = { type: 'sweep', timing: 0, aim: -1.25 * hand }
+    const r = resolveShot({ delivery: d, ...shot })
+    assert.ok(r.hit)
+    for (let ms = 0; ms <= 90; ms += 2) {
+      sample(player, { d, shot, r }, ms / 1000)
+      pad.updateWorldMatrix(true, false)
+      const toBat = bat.matrixWorld.clone().invert().multiply(pad.matrixWorld)
+      // Test the solid interior, leaving the bevel and shoulders out.
+      for (let i = 0; i < vertices.count; i++) {
+        const { x, y, z } = point.fromBufferAttribute(vertices, i).applyMatrix4(toBat)
+        if (y < -0.18 && y > -0.715)
+          assert.ok(Math.abs(x) >= 0.05 || Math.abs(z) >= 0.012, 'blade hit the pad at ' + ms)
+      }
+    }
+  }
+})
+
+test('a spin retreat lifts clear of the turf and lands on the stumping frame after a missed sweep', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    player.root.scale.x = hand
+    const rear = player.root.children.filter((m) => m.name === 'shoe')[1]
+    const d = stepOut(
+      makeDelivery({ seed: hand === 1 ? 1 : 5, hand, style: 'spin', speed: 82, length: 5.5, line: 0 }),
+    )
+    const shot = { type: 'sweep', timing: 0.23, aim: -1.27 * hand }
+    const r = resolveShot({ delivery: d, ...shot })
+    assert.equal(r.wicket, 'Stumped')
+    const g = { d, shot, r }
+    sample(player, g, r.stumping.recover + 0.053)
+    assert.ok(lowestPoint(rear) > 0.045, 'boot dragging through the first skip')
+    sample(player, g, r.stumping.grounded)
+    const planted = rear.getWorldPosition(new Vector3())
+    assert.ok(planted.z > 8.84 && Math.abs(lowestPoint(rear)) < 0.005)
+    sample(player, g, r.stumping.grounded + 0.08)
+    assert.ok(rear.getWorldPosition(new Vector3()).distanceTo(planted) < 1e-6)
   }
 })
