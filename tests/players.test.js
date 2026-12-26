@@ -714,3 +714,32 @@ test('the bat handle clears the carrying cuff on the walk-in, sprint and reach',
     }
   }
 })
+
+test('the batting sleeves, towelling and glove panels share one small print within the player mesh budget', () => {
+  for (const detail of ['high', 'low']) {
+    const player = createPlayer({ role: 'batter', detail })
+    let meshes = 0
+    let triangles = 0
+    player.root.traverse((node) => {
+      if (!node.isMesh) return
+      meshes++
+      triangles += node.geometry.index.count / 3
+    })
+    assert.ok(meshes <= (detail === 'high' ? 17 : 16))
+    assert.ok(triangles <= (detail === 'high' ? 28744 : 3892))
+    const arms = player.root.children.filter((node) => ['sleeve', 'forearm', 'hand'].includes(node.name))
+    assert.equal(arms.length, 6)
+    const map = arms[0].material.map
+    if (detail === 'high') {
+      assert.ok(map?.isDataTexture && map.generateMipmaps)
+      assert.ok(map.image.data.byteLength <= 256 * 256 * 4)
+      for (const mesh of arms) {
+        assert.equal(mesh.material.map, map)
+        const { uv, position } = mesh.geometry.attributes
+        assert.equal(uv.count, position.count)
+        assert.ok(uv.normalized && uv.array instanceof Uint8Array)
+        assert.ok(new Set(uv.array).size > 3)
+      }
+    } else assert.ok(arms.every((mesh) => !mesh.material.map))
+  }
+})

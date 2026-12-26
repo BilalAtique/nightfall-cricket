@@ -20,7 +20,7 @@ class Part {
   colors = []
   indices = []
   uvs = []
-  strip(rows, n, paint, sample, closed = false) {
+  strip(rows, n, paint, sample, closed = false, tile = this.tile) {
     const first = this.positions.length / 3,
       stride = closed ? n : n + 1
     for (let j = 0; j < rows; j++) {
@@ -29,7 +29,14 @@ class Part {
         this.positions.push(x, y, z)
         const c = shade(color, brightness)
         this.colors.push(c.r, c.g, c.b)
-        this.uvs.push(i / n, j / (rows - 1))
+        const u = i / n,
+          v = j / (rows - 1)
+        // Mirror fabric around closed sections so the last panel doesn't
+        // squeeze a whole texture into the seam.
+        if (tile) {
+          const along = closed ? 1 - Math.abs(2 * u - 1) : u
+          this.uvs.push((tile[0] + tile[2] * along) / 256, (tile[1] + tile[3] * v) / 256)
+        } else this.uvs.push(u, v)
         if (j && i < n) {
           const a = first + (j - 1) * stride + i
           const b = first + (j - 1) * stride + ((i + 1) % stride)
@@ -92,7 +99,16 @@ class Part {
     const g = new T.BufferGeometry()
     g.setAttribute('position', new T.Float32BufferAttribute(this.positions, 3))
     g.setAttribute('color', new T.Float32BufferAttribute(this.colors, 3))
-    if (material.map) g.setAttribute('uv', new T.Float32BufferAttribute(this.uvs, 2))
+    if (this.tile) {
+      g.setAttribute(
+        'uv',
+        new T.Uint8BufferAttribute(
+          this.uvs.map((x) => Math.round(255 * x)),
+          2,
+          true,
+        ),
+      )
+    } else if (material.map) g.setAttribute('uv', new T.Float32BufferAttribute(this.uvs, 2))
     g.setIndex(this.indices)
     g.computeVertexNormals()
     const m = new T.Mesh(g, material)
@@ -1420,6 +1436,7 @@ function elbowSkin(upper, lower, n) {
 
 function sleeve(upper, lower, kit, sign) {
   const { primary, secondary, shadeKit } = kit
+  const crease = (y, x, z) => 0.0031 * Math.sin(y * 96 + x * 4.3 + z * 1.8) * bell((y - 0.106) / 0.083)
   const sleeveRows = [
     [-0.076, 0, 0],
     [-0.067, 0.049, 0.05],
@@ -1441,12 +1458,13 @@ function sleeve(upper, lower, kit, sign) {
       const angle = u * TAU,
         x = Math.sin(angle),
         z = Math.cos(angle)
-      const ripple = 0.0031 * Math.sin(y * 96 + x * 4.3 + z * 1.8) * bell((y - 0.106) / 0.083)
+      const ripple = crease(y, x, z)
       const light = 0.91 + 0.11 * x * sign + 0.075 * z - 0.23 * bell((y - 0.191) / 0.01) + ripple * 17
       const panel = x * sign < -0.55 ? shadeKit : primary
       return [(rx + ripple) * x, y, (rz + ripple) * z, light, panel]
     },
     true,
+    kit.battingFabric ? weave : undefined,
   )
   upper.loft(
     secondary,
@@ -1478,10 +1496,25 @@ function sleeve(upper, lower, kit, sign) {
     sign * PI * 0.5 - 0.12,
     0.24,
   )
+  if (kit.battingFabric) {
+    // Follow the contraction of the sleeve toward the underarm.
+    for (const side of [-1, 1]) {
+      upper.strip(12, 1, shadeKit, (u, j) => {
+        const y = -0.039 + (0.202 * j) / 11
+        const a = (sign * PI) / 2 + side * (0.177 + 0.04 * u + 0.09 * Math.sin((j * PI) / 11))
+        const [rx, rz] = section(sleeveRows, y)
+        const x = Math.sin(a),
+          z = Math.cos(a)
+        const rise = 0.002 + crease(y, x, z)
+        return [(rx + rise) * x, y, (rz + rise) * z]
+      })
+    }
+  }
   if (kit.role === 'batter') battingArm(upper, lower, kit, sign)
   else plainArm(upper, lower, kit, sign)
   if (kit.padded) {
     // Ribbed towelling and a hook-and-loop closure, joined to the forearm.
+    if (kit.battingFabric) lower.tile = towelling
     lower.loft(
       ivory,
       [
@@ -1518,6 +1551,36 @@ function sleeve(upper, lower, kit, sign) {
         14,
       )
     }
+    if (kit.battingFabric) {
+      // A curved pull tab overlaps the darker elastic on the outside wrist.
+      lower.strip(
+        5,
+        10,
+        primary,
+        (u, j) => {
+          const bevel = Math.max(Math.abs(u * 2 - 1) ** 6, Math.abs(j / 2 - 1) ** 4)
+          const a = (sign * PI) / 2 + (u - 0.5) * 1.68
+          const r = 0.0443 - 0.0021 * bevel
+          return [
+            r * Math.sin(a),
+            0.255 + (j - 2) * 0.007 * (1 - 0.2 * Math.abs(2 * u - 1) ** 5),
+            (r - 0.002) * Math.cos(a),
+            1 - 0.38 * bevel,
+          ]
+        },
+        false,
+        stitched,
+      )
+      for (const [shift, tint] of [
+        [-0.15, secondary],
+        [0.07, ivory],
+      ]) {
+        lower.strip(3, 1, tint, (u, j) => {
+          const a = (sign * PI) / 2 + shift + 0.1 * u + 0.105 * Math.abs(j - 1)
+          return [0.0448 * Math.sin(a), 0.255 + (j - 1) * 0.008, 0.0428 * Math.cos(a)]
+        })
+      }
+    }
     return
   }
   lower.loft(
@@ -1547,6 +1610,64 @@ function sleeve(upper, lower, kit, sign) {
     ],
     16,
   )
+}
+
+// The sleeves, cuffs and gloves share one greyscale print. Leave a white
+// swatch for bare skin, so the fabric can stay in the same forearm mesh.
+const plain = [16, 16, 0, 0]
+const grain = [40, 5, 82, 51]
+const weave = [6, 68, 116, 54]
+const towelling = [133, 5, 118, 118]
+const stitched = [5, 133, 118, 118]
+const ventilated = [133, 133, 118, 118]
+
+function battingPrint() {
+  const pixels = new Uint8Array(256 * 256 * 4)
+  let state = 61
+  for (let y = 0; y < 256; y++) {
+    for (let x = 0; x < 256; x++) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+      const noise = (state >>> 24) / 255
+      let light = 222 + 33 * noise
+      if (y >= 128) {
+        const u = x % 128,
+          v = y - 128
+        const dx = Math.min(u, 127 - u),
+          dy = Math.min(v, 127 - v)
+        const edge = Math.min(dx, dy)
+        // Recessed lockstitch around each padded panel.
+        if (edge < 10) light *= 0.53 + 0.046 * edge
+        if (edge === 14 || edge === 15) light *= (dx < dy ? v : u) % 12 < 8 ? 0.43 : 0.84
+        if (edge === 17) light = 255
+        if (x >= 128 && dx > 22 && dy > 29) {
+          const hole = Math.hypot(dx - 41, ((v + 2) % 20) - 10)
+          if (hole < 3.6) light *= hole < 2.6 ? 0.16 : 0.64
+          else if (hole < 5) light = 255
+        }
+      } else if (x >= 128) {
+        light = 177 + 62 * noise + 15 * Math.cos((TAU * x) / 5)
+      } else if (y >= 64) {
+        light = 232 + 19 * noise - ((x + Math.floor(y / 5)) % 5 === 0 ? 39 : 0)
+      } else if (x < 32 && y < 32) light = 255
+      const i = 4 * (256 * y + x)
+      pixels[i] = pixels[i + 1] = pixels[i + 2] = light
+      pixels[i + 3] = 255
+    }
+  }
+  return pixels
+}
+
+// Player removal disposes its material and GPU texture. The pixel pattern
+// is independent of team colours and can be reused at the next changeover.
+let fabricPixels
+function battingMaterial() {
+  fabricPixels ??= battingPrint()
+  const map = new T.DataTexture(fabricPixels, 256, 256)
+  map.generateMipmaps = true
+  map.minFilter = T.LinearMipmapLinearFilter
+  map.magFilter = T.LinearFilter
+  map.needsUpdate = true
+  return new T.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.64 })
 }
 
 // Sections in millimetres: centre, finger half-width, leather thickness on
@@ -1636,7 +1757,7 @@ function battingGlove(part, kit, sign) {
       const height = (rise + 3.8 * side ** 2) * (1 - bevel) - 1.2
       return point(start + row, angle, height + lift, 1 - 0.47 * bevel)
     }
-    part.strip(length + 1, n, color, surface)
+    part.strip(length + 1, n, color, surface, false, stitched)
     return surface
   }
   // On the impact side each rigid block has flat shoulders with a short
@@ -1658,7 +1779,7 @@ function battingGlove(part, kit, sign) {
       return [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), a[2] + f * (b[2] - a[2]), ao]
     }
     const rows = [0.06, 0.44, 1, 2, 3, 3.56, 3.94]
-    part.strip(rows.length, 4, ivory, (u, j) => surface(u, rows[j]))
+    part.strip(rows.length, 4, ivory, (u, j) => surface(u, rows[j]), false, ventilated)
     return surface
   }
   // Bias tape follows the panel's own surface, even over a bent knuckle.
@@ -1955,6 +2076,11 @@ function arms(root, kit, sign) {
   const a = new Part(),
     b = new Part(),
     c = new Part()
+  if (kit.battingFabric) {
+    a.tile = plain
+    b.tile = plain
+    c.tile = grain
+  }
   const n = low ? 7 : 12,
     arm = official ? p : skin
   if (!low) sleeve(a, b, kit, sign)
@@ -2025,7 +2151,7 @@ function arms(root, kit, sign) {
     if (low) hand.oval(skin, 0, h, 0, 0.042, 0.072, 0.031, n, 5)
     else bareHand(hand, skin, sign, fingers)
   }
-  const palm = merged ? null : c.mesh('hand', root, padded ? leather : cloth)
+  const palm = merged ? null : c.mesh('hand', root, kit.battingFabric ?? (padded ? leather : cloth))
   if (official && sign === 1) {
     if (!low) fingers.mesh('open fingers', palm)
     const index = new Part()
@@ -2041,7 +2167,7 @@ function arms(root, kit, sign) {
     )
     index.mesh('raised finger', palm).visible = false
   }
-  const parts = [a.mesh('sleeve', root), b.mesh('forearm', root), palm]
+  const parts = [a.mesh('sleeve', root, kit.battingFabric), b.mesh('forearm', root, kit.battingFabric), palm]
   if (kit.role === 'batter') parts.flex = elbowSkin(parts[0], parts[1], low ? 7 : 14)
   return parts
 }
@@ -2346,6 +2472,7 @@ export function model({ role, primary, secondary, name, team, number, skin, deta
     padded: role === 'batter' || role === 'keeper',
     helmet: role === 'batter' || role === 'keeper',
   }
+  if (role === 'batter' && !kit.low) kit.battingFabric = battingMaterial()
   kit.shadeKit = shade(kit.primary, 0.54)
   root.name = role
   const rig = {
