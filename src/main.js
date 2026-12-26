@@ -871,7 +871,7 @@ function dispatch(cmd) {
     return drawControls()
   }
   if (op === 'rate' && g.replay) {
-    const rates = [0, 0.25, 0.5, 1, 2]
+    const rates = g.technique ? [0, 0.25, 0.1, 0.5, 1, 2] : [0, 0.25, 0.5, 1, 2]
     g.rate = rates[(rates.indexOf(g.rate) + 1) % rates.length]
     play.querySelector('.playRate').textContent = g.rate ? g.rate + '×' : 'Auto'
     return
@@ -946,8 +946,15 @@ function dispatch(cmd) {
   if (op === 'creaseCheck') return replay('crease')
   if (op === 'batCam') return replay('bat')
   if (op === 'repeat' && m.c.mode === 'nets' && g.phase === 'result') return nextBall(false, g)
-  if (op === 'step' && (g.check || g.technique) && g.replay)
-    return seek(g.time + Number(key) / (g.technique ? 120 : 60))
+  if (op === 'step' && (g.check || g.technique) && g.replay) {
+    const hz = g.check ? 60 : g.rate === 0.1 ? 480 : 120
+    const next = g.time + Number(key) / hz
+    // A free scrub can leave the contact frame between two arrow steps.
+    const impact = g.d.contactTime
+    if (g.technique && Math.abs(g.time - impact) > 1e-7 && (g.time - impact) * (next - impact) <= 0)
+      return seek(impact)
+    return seek(next)
+  }
   if (op === 'replay') return replay()
   if (op === 'next' && g.phase === 'result') return nextBall()
 }

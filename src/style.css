@@ -1545,10 +1545,21 @@ td:nth-child(2) {
   font-size: 0.94rem;
   color: var(--aqua);
 }
+.replayBar.reviewing {
+  --review-size: min(11vh, max(32px, 3.28rem));
+  bottom: max(2.6%, env(safe-area-inset-bottom));
+  padding-block: min(0.48rem, 1.2vh);
+}
+.replayBar.reviewing button {
+  min-height: var(--review-size);
+}
+.replayBar.reviewing .icon,
 .replayBar .frameStep {
-  width: 2.5rem;
-  height: 2.5rem;
-  min-height: 0;
+  width: var(--review-size);
+  height: var(--review-size);
+  flex: none;
+}
+.replayBar .frameStep {
   background: #25354f;
   border-radius: 50%;
 }
@@ -1557,6 +1568,7 @@ td:nth-child(2) {
   box-shadow: inset 0 -0.16rem var(--lime);
 }
 .replayBar.reviewing #scrub {
+  height: var(--review-size);
   width: 22vw;
 }
 .end .finishing {
