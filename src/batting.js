@@ -122,6 +122,7 @@ export function battingPose(g, u, scale, clock) {
   const hurry = swung && !delay && shot.type !== 'defend' ? smooth((shot.timing - 0.016) / 0.074) : 0
   const opts = {
     ...shot,
+    missed: swung && result?.hit === false,
     deflection,
     hurry,
     aim: hand * (shot?.aim ?? 0),

@@ -142,6 +142,8 @@ test('the wrists meet the glove heels and both hands stay on the handle througho
         ['sweep', 0.31, 0.51, -1.34],
         ['pull', 0.21, 1.04, -1.27],
         ['cut', 0.75, 1.02, 1.3],
+        ['cut', -0.06, 1.1, 1.3],
+        ['drive', 0, 1.59, -1.36],
       ]) {
         for (const action of ['shot', 'recover']) {
           for (let n = 0; n <= 40; n++) {
@@ -648,6 +650,71 @@ test('Bat cam keeps the trail on a mistimed blade when stepping back through the
         draw(g, player, frame.u)
         assert.equal(trail.material.opacity, frame.opacity)
         assert.deepEqual(vertices.array, frame.data)
+      }
+    }
+  }
+})
+
+test('a shoulder finish carries the loft up and across, with the grounded drive still down the pitch', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    player.root.scale.x = hand
+    const d = makeDelivery({ seed: 19, hand, style: 'pace', speed: 140, length: 6.55, line: 0 })
+    const bat = player.batTip.parent
+    const finish = (loft) => {
+      const shot = { type: 'drive', timing: 0, aim: 0, loft }
+      const r = resolveShot({ delivery: d, ...shot })
+      assert.ok(r.hit)
+      const toe = sample(player, { d, shot, r }, 0.38)
+      return { toe, grip: bat.getWorldPosition(new Vector3()) }
+    }
+    const high = finish(true),
+      flat = finish(false)
+    assert.ok(high.toe.y > flat.toe.y + 0.27)
+    assert.ok(high.toe.z > high.grip.z + 0.1)
+    assert.ok(flat.toe.z < flat.grip.z - 0.2)
+    assert.ok(hand * (high.toe.x - high.grip.x) < 0)
+  }
+})
+
+test('after a miss the eyes follow the ball past the bat, even on a lofted swing', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    player.root.scale.x = hand
+    const head = player.root.getObjectByName('head')
+    const d = makeDelivery({ seed: 19, hand, style: 'pace', speed: 140, length: 6.55, line: 0 })
+    for (const timing of [-0.22, 0, 0.22]) {
+      const shot = { type: 'drive', loft: true, timing, aim: 0 }
+      const r = resolveShot({ delivery: d, ...shot })
+      assert.equal(r.hit, timing === 0)
+      sample(player, { d, shot, r }, 0.38)
+      if (r.hit) assert.ok(head.rotation.x > 0.1)
+      else assert.ok(head.rotation.x < -0.32)
+    }
+  }
+})
+
+test('the striker unwinds into guard without skipping or lifting the blade a second time', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    player.root.scale.x = hand
+    const [front, rear] = player.root.children.filter((m) => m.name === 'shoe')
+    const d = makeDelivery({ seed: 19, hand, style: 'pace', speed: 140, length: 6.55, line: 0 })
+    for (const loft of [false, true]) {
+      const shot = { type: 'drive', timing: 0, aim: 0, loft }
+      const g = { d, shot, r: resolveShot({ delivery: d, ...shot }) }
+      let previous = sample(player, g, 0.5)
+      const start = front.getWorldPosition(new Vector3())
+      sample(player, g, 1.22)
+      const home = rear.getWorldPosition(new Vector3())
+      for (let ms = 510; ms <= 1220; ms += 10) {
+        const toe = sample(player, g, ms / 1000)
+        assert.ok(lowestPoint(rear) < 0.04 && lowestPoint(front) < 0.08, 'skipped during a quiet recovery')
+        if (ms < 720) assert.ok(front.getWorldPosition(new Vector3()).distanceTo(start) < 1e-6)
+        if (ms > 740) assert.ok(rear.getWorldPosition(new Vector3()).distanceTo(home) < 1e-6)
+        assert.ok(toe.distanceTo(previous) < 0.095)
+        if (ms > 760) assert.ok(toe.y < previous.y + 0.0001, 'bat lifted during the descent at ' + ms)
+        previous = toe
       }
     }
   }

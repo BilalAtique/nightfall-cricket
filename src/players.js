@@ -220,6 +220,8 @@ function bladeDirection(pitch, bank) {
 // the first frame of every stroke and the return to the crease.
 const frontBoot = { x: -0.04, z: -0.196, yaw: -1.248 }
 const backBoot = { x: -0.018, z: 0.186, yaw: -1.542 }
+const restPitch = -0.319
+const restBank = 0.045
 const guardElbows = [3.216, -1.568]
 const pickup = {
   x: -0.059,
@@ -251,12 +253,10 @@ function guardTargets(ready = 0, breath = 0) {
   ]
   // Plant the toe alongside the back boot. Lift the hands from that fixed
   // position in a shallow arc around the pad as the bottom elbow folds.
-  const pitch = -0.319
-  const bank = 0.045
-  const grip = v(0.356, 0.012, 0.218).addScaledVector(bladeDirection(pitch, bank), -0.73)
+  const grip = v(0.356, 0.012, 0.218).addScaledVector(bladeDirection(restPitch, restBank), -0.73)
   grip.lerp(pickup.grip, lift)
   grip.x += 0.022 * Math.sin(PI * lift)
-  const blade = bladeDirection(mix(pitch, pickup.pitch, lift), mix(bank, pickup.bank, lift))
+  const blade = bladeDirection(mix(restPitch, pickup.pitch, lift), mix(restBank, pickup.bank, lift))
   const elbows = [mix(2.696, guardElbows[0], lift), mix(-1.977, guardElbows[1], lift)]
   return { torso, grip, blade, elbows }
 }
@@ -340,13 +340,14 @@ function batting(rig, t, opts) {
       0.086 * loaded +
       (backFoot ? -0.119 : sweep ? -0.113 : 0.096) * hit -
       follow * (block ? 0.025 : 0.158),
+    // On a miss, keep watching the line past the bat instead of following the aim.
     mix(pickup.look, -0.113, hit) -
       Math.atan2(x - 0.32, 1.55) * hit +
-      follow * (block ? 0.029 : 0.113 - aim * 0.74),
+      follow * (opts.missed ? -Math.atan2(x - 0.29, 1.02) : block ? 0.029 : 0.113 - aim * 0.74),
     mix(pickup.tilt, -0.117, hit) -
       hit * (0.31 - high * 0.46) -
       0.27 * (1 - high) * hit * (1 - follow) +
-      follow * (block ? -0.067 : 0.463 - high * 0.314 + (loft ? 0.224 : 0)),
+      follow * (opts.missed ? -0.172 : block ? -0.067 : 0.463 - high * 0.314 + (loft ? 0.224 : 0)),
     mix(pickup.headRoll, 0.038, hit) * (1 - follow) + 0.072 * kneel,
   )
   // For short balls the wrists stay inside the line, leaving room to roll
@@ -471,7 +472,7 @@ function batting(rig, t, opts) {
       : pull
         ? v(-0.457 + shift * 0.42, 1.361 + 0.18 * Number(loft), -0.383)
         : cut
-          ? v(0.011 + 0.274 * across, 1.483 + 0.112 * Number(loft), -0.534)
+          ? v(0.011 + 0.274 * across + 0.8 * Math.min(0, shift - 0.24), 1.483 + 0.112 * Number(loft), -0.534)
           : v(
               -0.062 + 0.209 * across,
               1.593 + (loft ? 0.177 : 0) - 0.133 * low,
@@ -612,10 +613,6 @@ function batting(rig, t, opts) {
     // On a leg-side line the hips have shifted toward the ball. Bring the
     // finish across with them so the shaft clears the leading forearm.
     grip.x -= 0.3 * (1 - ramp(x, -0.06, 0.24)) * ramp(t, 0.55, 0.67)
-    if (loft) {
-      grip.x += 0.093 * rollOver
-      grip.z -= 0.045 * rollOver
-    }
     grip.y -= 0.162 * rollOver + 0.04 * extend - 0.078 * ramp(t, 0.51, 0.57) + 0.048 * ramp(t, 0.57, 0.64)
     grip.z -= 0.128 * ramp(t, 0.45, 0.512) - 0.155 * ramp(t, 0.51, 0.64) + 0.135 * ramp(t, 0.64, 0.756)
     motion.x -= 0.47 * extend
@@ -623,6 +620,17 @@ function batting(rig, t, opts) {
     motion.z += 0.59 * extend + 1.62 * rollOver
     elbows[0] += 2.395 * extend
     elbows[1] -= 1.135 * ramp(t, 0.45, 0.516) - 0.96 * leadOut
+    // Carry the loft over the leading shoulder. A grounded drive
+    // finishes lower, with the blade still pointing down the pitch.
+    if (loft) {
+      grip.z += 0.098 * rollOver
+      grip.x -= 0.072 * rollOver
+      motion.x += 0.324 * rollOver
+      motion.y -= 0.228 * rollOver
+    } else {
+      grip.y -= 0.131 * rollOver
+      motion.x -= 0.405 * rollOver
+    }
     twist[0] += 0.07 * rollOver
     twist[1] -= 0.07 * rollOver
   } else if (cross && t > 0.45) {
@@ -704,7 +712,7 @@ function batting(rig, t, opts) {
 
 // A missed stroke can end at any point in its follow-through. Capture its
 // targets once per evaluation so replays can seek in either direction.
-function finishOfShot(rig, opts, release) {
+function finishOfShot(rig, opts, release, target = guardElbows) {
   const { angle, elbows, twist, pitch, bank } = batting(rig, clamp(opts.fromShot ?? 1), opts)
   const { torso, head, bat } = rig
   return {
@@ -713,8 +721,10 @@ function finishOfShot(rig, opts, release) {
     bank,
     twist: twist.map((a) => a * (1 - release)),
     elbows: elbows.map((start, i) => {
-      const turn = guardElbows[i] - start
-      return start + release * Math.atan2(Math.sin(turn), Math.cos(turn))
+      // Unwrap around the raised guard first. Choosing the shortest
+      // path to the lowered guard can take the elbow through the shaft.
+      const turns = Math.round((guardElbows[i] - start) / (2 * PI))
+      return mix(start + turns * 2 * PI, target[i], release)
     }),
     body: [
       torso.position.x,
@@ -739,15 +749,64 @@ function finishOfShot(rig, opts, release) {
   }
 }
 
+// After a stroke the weight returns over the back leg before the lead
+// boot comes home. There is no second pickup or skip as the bat settles.
+function returnToGuard(rig, t, opts) {
+  if (t >= 1) return guard(rig, 0, 0)
+  const stance = guardTargets()
+  const release = smooth(t)
+  const shot = finishOfShot(rig, opts, release, stance.elbows)
+  if (!t) return
+  const balance = ramp(t, 0, 0.86)
+  const arc = Math.sin(PI * release)
+  const trunk = shot.body.map((x, i) => mix(x, stance.torso[i], i < 3 ? balance : release))
+  trunk[1] -= 0.037 * arc
+  if (opts.type === 'sweep') trunk[1] += 0.052 * Math.sin(PI * ramp(t, 0, 0.68))
+  body(rig, ...trunk)
+  for (let i = 0; i < 2; i++) {
+    const [x, y, z, yaw, pitch] = shot.shoes[i]
+    const boot = i ? backBoot : frontBoot
+    const step = i ? ramp(t, 0, 0.32) : ramp(t, 0.32, 0.81)
+    const travel = Math.hypot(x - boot.x, z - boot.z)
+    const lift = Math.sin(PI * step) * (0.012 + Math.min(0.054, 0.15 * travel))
+    leg(
+      rig,
+      i,
+      mix(x, boot.x, step),
+      y * (1 - step) + lift,
+      mix(z, boot.z, step),
+      mix(yaw, boot.yaw, step),
+      pitch * (1 - step) - 1.6 * lift,
+    )
+  }
+  const grip = shot.grip.lerp(stance.grip, release)
+  const block = opts.type === 'defend'
+  grip.x += (block ? 0.221 : 0.135) * arc
+  grip.y += (block ? 0.175 : 0.031) * arc
+  grip.z -= (block ? 0.205 : 0.315) * arc
+  let blade
+  if (block) {
+    blade = shot.blade.lerp(stance.blade, release)
+  } else {
+    const down = ramp(t, 0.105, 0.854)
+    const pitch = mix(shot.pitch, restPitch, down) - 0.23 * arc
+    const bank = mix(shot.bank, restBank, down) + 1.06 * arc
+    blade = bladeDirection(pitch, bank)
+    shot.angle += 1.4 * arc
+    shot.elbows[0] += 0.48 * arc
+    shot.elbows[1] += 0.48 * arc
+  }
+  hold(rig, grip, blade, shot.angle * (1 - release), shot.elbows, 0, shot.twist, true)
+}
+
 // Two short skips to attack spin. The caller moves the root by
 // distance * smooth(t) along the pitch over 0.53 seconds. Footfalls are
 // specified in pitch space so planted boots stay fixed during acceleration.
-function advance(rig, t, opts, retreat, recover = false) {
+function advance(rig, t, opts, retreat) {
   const u = retreat ? 1 - t : t
-  const distance = recover ? 0 : (opts.distance ?? 1.18)
+  const distance = opts.distance ?? 1.18
   const release = ramp(t, 0, 0.67)
-  const shot =
-    retreat && (opts.fromShot != null || recover) && release < 1 ? finishOfShot(rig, opts, release) : null
+  const shot = retreat && opts.fromShot != null && release < 1 ? finishOfShot(rig, opts, release) : null
   if (shot && !t) return
   const settled = 1 - ramp(t, 0, 0.29) + ramp(t, 0.707, 1)
   const stance = guardTargets(t > 0.5 ? (opts.ready ?? 0) : 0)
@@ -766,18 +825,14 @@ function advance(rig, t, opts, retreat, recover = false) {
   ]
   trunk.forEach((x, i) => (trunk[i] = mix(x, stance.torso[i], settled)))
   if (shot) trunk.forEach((x, i) => (trunk[i] = mix(shot.body[i], x, release)))
-  if (shot && opts.type !== 'sweep') trunk[1] -= (recover ? 0.043 : 0.132) * Math.sin(PI * ramp(t, 0, 0.37))
+  if (shot && opts.type !== 'sweep') trunk[1] -= 0.132 * Math.sin(PI * ramp(t, 0, 0.37))
   body(rig, ...trunk)
 
   for (let i = 0; i < 2; i++) {
     // In reverse the rear shoe clears the popping crease in flight, then
     // grounds behind the line at t = 0.82. This also times stumpings.
-    const first = recover ? 0 : i ? ramp(u, 0.18, 0.605) : ramp(u, 0.008, 0.416)
-    const second = recover
-      ? 1 - ramp(t, i ? 0 : 0.208, i ? 0.293 : 0.624)
-      : i
-        ? ramp(u, 0.7, 0.986)
-        : ramp(u, 0.505, 0.874)
+    const first = i ? ramp(u, 0.18, 0.605) : ramp(u, 0.008, 0.416)
+    const second = i ? ramp(u, 0.7, 0.986) : ramp(u, 0.505, 0.874)
     const anchor = i ? 0.736 : 0.546
     const step = first * anchor + second * (1 - anchor)
     const lift = Math.sin(PI * first) + Math.sin(PI * second)
@@ -791,7 +846,6 @@ function advance(rig, t, opts, retreat, recover = false) {
     ]
     if (shot) {
       target.forEach((x, k) => (target[k] = mix(x, shot.shoes[i][k], second)))
-      if (recover) target[1] += 0.032 * lift
     }
     // Blend the starting stance first so the entire lifting arc survives
     // the first step back from a missed stroke.
@@ -1449,7 +1503,7 @@ export function createPlayer(options = {}) {
     if (rig.openHand) rig.openHand.scale.y = 1
     if (role === 'umpire' && signals.has(action)) signal(rig, action, clamp(t))
     else if (rig.bat && action === 'salute') salute(rig, clamp(t))
-    else if (rig.bat && action === 'recover') advance(rig, clamp(t), opts, true, true)
+    else if (rig.bat && action === 'recover') returnToGuard(rig, clamp(t), opts)
     else if (rig.bat && action === 'walkIn') walkIn(rig, clamp(t))
     else if (rig.bat && (action === 'charge' || action === 'retreat'))
       advance(rig, clamp(t), opts, action === 'retreat')
