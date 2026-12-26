@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Vector3 } from 'three'
+import { Matrix4, Vector3 } from 'three'
 import { createPlayer, walkInOffset } from '../src/players.js'
 import { makeDelivery, resolveShot, stepOut } from '../src/sim.js'
 import { World } from '../src/world.js'
@@ -683,6 +683,34 @@ test('elbows share a smooth seam and sleeves stay on the hinge through a drive',
         }
       }
       previous = sleeves.map((sleeve) => sleeve.quaternion.clone())
+    }
+  }
+})
+
+test('the bat handle clears the carrying cuff on the walk-in, sprint and reach', () => {
+  for (const detail of ['low', 'high']) {
+    const player = createPlayer({ role: 'batter', detail })
+    const bat = player.batTip.parent
+    const forearm = player.root.children.filter((m) => m.name === 'forearm')[1]
+    const vertices = forearm.geometry.attributes.position
+    const toBat = new Matrix4()
+    const point = new Vector3()
+    for (let frame = 0; frame <= 100; frame++) {
+      const t = frame / 100
+      for (const motion of ['walkIn', 'run', 'reach', 'partner']) {
+        if (motion === 'reach') player.pose('run', 5.45 + 0.83 * t, { groundBat: t * t * (3 - 2 * t) })
+        else if (motion === 'partner')
+          player.pose('run', 0.38 + 0.55 * t, { from: { action: 'idle', t }, blend: t * t * (3 - 2 * t) })
+        else player.pose(motion, t)
+        bat.updateMatrix()
+        forearm.updateMatrix()
+        toBat.copy(bat.matrix).invert().multiply(forearm.matrix)
+        for (let j = 0; j < vertices.count; j++) {
+          point.fromBufferAttribute(vertices, j).applyMatrix4(toBat)
+          if (Math.abs(point.y) < 0.152)
+            assert.ok(Math.hypot(point.x, point.z) > 0.021, motion + ' cuff crossed the handle')
+        }
+      }
     }
   }
 })

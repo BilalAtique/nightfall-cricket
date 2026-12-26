@@ -422,7 +422,7 @@ function batting(rig, t, opts) {
       block ? 0.065 : loft ? -0.066 + 0.052 * low : 0.02,
     ).normalize()
     strike.lerp(forward, straight).normalize()
-    const limit = 0.31 + 0.25 * ramp(y, 0.036, 0.074)
+    const limit = 0.31 + 0.25 * ramp(y, 0.036, 0.072)
     const wide = clamp(strike.x, -limit, limit)
     strike.lerp(v(wide, -Math.sqrt(1 - wide * wide), forward.z), vertical).normalize()
   }
@@ -991,18 +991,24 @@ function walkIn(rig, t) {
   // Carry one-handed, turning the blade through vertical as the top hand
   // comes across to take the handle. The wrists meet at the stance grip.
   const join = ramp(t, 0.43, 0.715)
-  const grip = v(0.323 + 0.088 * turn, 0.88 + 0.025 * stride, -0.071 - 0.127 * stride).lerp(
-    stance.grip,
-    settle,
-  )
+  const grip = v(0.36 + 0.06 * turn, 0.94 + 0.025 * stride, -0.18 - 0.112 * stride).lerp(stance.grip, settle)
   grip.x += 0.056 * Math.sin(PI * settle)
-  const blade = v(0.175, -0.72 + 0.1 * stride, -0.58 - 0.09 * stride)
+  const blade = v(0.14, -1, -0.34 - 0.11 * stride)
     .lerp(stance.blade, ramp(t, 0.48, 0.78))
     .normalize()
   const up = v().copy(blade).negate()
   rig.bat.position.copy(grip)
   frame(rig.bat, up, v().crossVectors(v(1, 0, 0), up))
-  arm(rig, 1, v().copy(grip).addScaledVector(blade, spacing), v(0.65, -0.48, 1), rig.bat, guardElbows[1])
+  arm(
+    rig,
+    1,
+    v().copy(grip).addScaledVector(blade, spacing),
+    v(0.65, -0.48, 1),
+    rig.bat,
+    mix(-1.98, guardElbows[1], join),
+    1,
+    0.12 * (1 - join),
+  )
   const free = v(-0.274, 0.804 + 0.052 * stride, -0.104 + 0.19 * stride).lerp(
     v().copy(grip).addScaledVector(blade, -spacing),
     join,
@@ -1206,7 +1212,7 @@ function bowling(rig, t, { runPhase, spin = false }) {
   rig.hand.position.copy(ball)
 }
 
-const carryUp = new Vector3(-0.161, 0.552, 0.85)
+const carryUp = new Vector3(-0.135, 1, 0.64)
 const carryFrame = new Object3D()
 frame(carryFrame, carryUp, v(0, 0, 1))
 
@@ -1226,9 +1232,10 @@ function running(rig, t, { groundBat = 0, spin = false }) {
     leg(rig, i, ...(lunge ? blend(stride, planted) : stride))
     const wrist = runnerWrist(phase, i, approach)
     if (rig.bat && i) {
-      wrist.x += 0.115
-      wrist.z -= 0.04
-      wrist.y = 1.02 + 0.134 * Math.sin(phase)
+      // Carry the handle forward of the elbow, clear of the trailing cuff.
+      wrist.x += 0.13
+      wrist.z = -0.38 + 0.19 * Math.cos(phase - 0.17)
+      wrist.y = 1.09 + 0.08 * Math.sin(phase)
     }
     if (lunge) wrist.lerp(i ? v(0.256, 0.5304, -0.795) : v(-0.365, 1.023, 0.137), lunge)
     arm(
@@ -1242,12 +1249,21 @@ function running(rig, t, { groundBat = 0, spin = false }) {
   }
   if (rig.bat) {
     rig.bat.position.copy(rig.hand.position)
-    const up = v(0, 0.16 * Math.sin(phase), 0.177 * Math.cos(phase))
+    const up = v(0, 0, 0.19 * Math.sin(phase))
       .add(carryUp)
       .normalize()
     up.lerp(v(-0.109, 0.707, 0.699).normalize(), lunge)
     frame(rig.bat, up, v(0, 0, 1))
-    arm(rig, 1, rig.bat.position, v(0.16, -1, 0.98), rig.bat)
+    arm(
+      rig,
+      1,
+      rig.bat.position,
+      v(mix(-0.15, 0.16, lunge), -1, 0.98),
+      rig.bat,
+      undefined,
+      1,
+      0.48 * (1 - lunge),
+    )
   }
 }
 
@@ -1596,7 +1612,8 @@ function blendCarry(rig, blend, start, end, running) {
   // Clear the chest before folding the elbow back for the first stride.
   const held = -start.offset / spacing
   const release = held * Math.sin(PI * blend)
-  bat.position.z -= Math.max(0, bat.position.z + 0.604) * release
+  const clearance = running ? 0.632 : 0.604
+  bat.position.z -= Math.max(0, bat.position.z + clearance) * release
   palm.quaternion.copy(bat.quaternion).multiply(start.roll.slerp(end.roll, blend))
   palm.position
     .set(0, mix(start.offset, end.offset, blend), 0)
@@ -1609,16 +1626,17 @@ function blendCarry(rig, blend, start, end, running) {
       : start.wrist.lerp(end.wrist, blend)
     if (!i && running) {
       // Draw the free wrist back before the handle swings across the chest.
-      const withdraw = ramp(blend, 0, 0.105) * (1 - ramp(blend, 0.19, 0.58))
+      const withdraw = ramp(blend, 0, 0.076) * (1 - ramp(blend, 0.19, 0.58))
       wrist.addScaledVector(v(0, 0.06, 0.145), held * withdraw)
     }
     const turn = end.bend[i] - start.bend[i]
+    const tuck = i ? release * (running ? 1.51 : 1.28) : 0
     const pole = v()
     elbowPole(
       pole,
       upper.position,
       wrist,
-      start.bend[i] + blend * Math.atan2(Math.sin(turn), Math.cos(turn)) - (i ? release * 1.28 : 0),
+      start.bend[i] + blend * Math.atan2(Math.sin(turn), Math.cos(turn)) - tuck,
     )
     limb(
       rig.arms[i],
