@@ -267,21 +267,30 @@ export class World {
       const leg = Math.min(Math.floor(progress), count - 1)
       const f = progress - leg
       const direction = leg % 2 ? -1 : 1
-      const leave = leg === 0 ? 0 : 1 - smooth(f / 0.11)
+      const depart = r.runStarts[leg]
+      const leave = leg === 0 ? 0 : 1 - smooth((after - depart) / 0.53)
       const yaw = leg * PI - PI * leave
       const phase = progress * 6.28
       const reach = smooth((f - 0.868) / 0.132)
       const start = smooth((after - r.runStart) / 0.45)
       const blend = smooth((after - r.runStart) / 0.21)
       const stopped = progress >= count
-      const coast = stopped ? smooth((after - r.runTimes[count - 1]) / 0.37) : 0
-      const groundBat = reach * (1 - coast)
+      // A second call can come after the runner has started slowing down.
+      // Preserve the exact pose at the call and finish turning from there.
+      const arrival = r.runTimes[leg - 1]
+      const coast = stopped
+        ? smooth((after - r.runTimes[leg]) / 0.37)
+        : leg
+          ? smooth((Math.min(after, depart) - arrival) / 0.37) * leave
+          : 0
+      const pickup = leg ? 1 - smooth((after - arrival) / 0.37) : 0
+      const groundBat = reach * (1 - coast) + pickup
       for (const [player, side] of [
         [a, 1],
         [b, -1],
       ]) {
         const span = 8.84 - 1.3 * player.root.scale.z
-        const z = side * direction * (span * (1 - 2 * f) - coast * 1.9)
+        const z = side * direction * (span * (1 - 2 * f) + (stopped ? -1 : 1) * coast * 1.9)
         const origin = side === 1 ? 9.3 - (d.advance || 0) : -9.48
         const lane = side === 1 ? -1.56 : 1.62
         const position = z + (origin - side * span) * (1 - start)

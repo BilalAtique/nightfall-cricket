@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Vector3 } from 'three'
 import { createPlayer, walkInOffset } from '../src/players.js'
-import { makeDelivery, stepOut } from '../src/sim.js'
+import { makeDelivery, resolveShot, stepOut } from '../src/sim.js'
+import { World } from '../src/world.js'
 
 test('the ball leaves the bowling hand at the start of the simulated flight', () => {
   const bowler = createPlayer({ role: 'bowler' })
@@ -561,4 +562,50 @@ test('the shoulders coil under a steady head before choosing a shot', () => {
   }
   assert.ok(Math.abs(torso.rotation.y - shoulderLine) > 0.12, 'shoulders should still rotate')
   assert.ok(player.batTip.getWorldPosition(new Vector3()).y > 1.18, 'bat must rise into the load')
+})
+
+test('both runners ground the blade and turn continuously on immediate and delayed calls', () => {
+  function actor(role, hand, scale) {
+    const player = createPlayer({ role, hand, detail: hand === 1 ? 'high' : 'low' })
+    player.root.scale.set(hand * scale, scale, scale)
+    player.shadow = { position: new Vector3() }
+    return player
+  }
+  const striker = actor('batter', 1, 1.039)
+  const partner = actor('batter', -1, 0.961)
+  const world = { striker, partner, ump: actor('umpire', 1, 1), field: [] }
+  const d = makeDelivery({ seed: 2 })
+  const shot = { type: 'drive', aim: 0, timing: 0 }
+  const two = resolveShot({ delivery: d, ...shot })
+  assert.equal(two.runningRuns, 2)
+  const first = two.runTimes[0]
+  const one = two.callRuns(1)
+  const late = one.callRuns(2, first + 0.2)
+  assert.equal(late.attempts, 2)
+  const point = new Vector3()
+  for (const result of [two, late]) {
+    let previous
+    for (let ms = -40; ms <= 800; ms += 2) {
+      const after = first + ms / 1000
+      const r = result === late && ms < 200 ? one : result
+      World.prototype.players.call(world, { d, shot, r }, after, after)
+      previous = [striker, partner].map((player, i) => {
+        const toe = player.batTip.getWorldPosition(new Vector3())
+        if (previous) assert.ok(previous[i].distanceTo(toe) < 0.035, 'toe jumped at ' + ms + ' ms')
+        if (ms === 0) {
+          // The marker sits inside the bevel. Check the actual willow at the line.
+          const bat = player.batTip.parent
+          const vertices = bat.geometry.attributes.position
+          let grounded = false
+          for (let j = 0; j < vertices.count; j++) {
+            point.fromBufferAttribute(vertices, j).applyMatrix4(bat.matrixWorld)
+            assert.ok(point.y >= 0)
+            if (point.y < 0.001 && (i ? 1 : -1) * point.z >= 8.84) grounded = true
+          }
+          assert.ok(grounded, 'bat short of the crease')
+        }
+        return toe
+      })
+    }
+  }
 })

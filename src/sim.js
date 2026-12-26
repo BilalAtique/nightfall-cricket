@@ -905,6 +905,7 @@ function runBetweenWickets(base, delivery, rnd, defend = false, hesitation = 0) 
         ...base,
         ...field,
         runStart,
+        runStarts: starts,
         runTimes,
         runMargin,
         attempts,
