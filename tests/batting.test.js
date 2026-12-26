@@ -1195,3 +1195,34 @@ test('the loading frame prepares an empty trail and bat samples leave elbow buff
   assert.ok(tip.distanceTo(sample(player, review, 0)) < 1e-6)
   assert.equal(sleeve.version, version + 1)
 })
+
+test('high drives and blocks present the face once, including wide reaches and a late block', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    const bat = player.batTip.parent
+    for (const seed of [2852, 377, 1693, 617, 9291, 11361, 12696, 15298]) {
+      const scale = [0.961, 1, 1.039][seed % 3]
+      player.root.scale.set(hand * scale, scale, scale)
+      const style = [2852, 377, 617].includes(seed) ? 'slower' : 'pace'
+      const d = makeDelivery({ seed, hand, style })
+      const shot = chooseShot({ delivery: d, seed })
+      const r = resolveShot({ delivery: d, ...shot })
+      assert.ok(r.hit && !r.edge && ['drive', 'defend'].includes(shot.type))
+      const g = { d, shot, r }
+      const times = [-4, -2, -1, 0, 0.1, 1, 2, 4, 8, 12, 20, 36, 46]
+      const live = times.map((ms) => {
+        const u = ms / 1000
+        const tip = sample(player, u < 0 ? { d, shot, pending: r } : g, u)
+        const ball = bat.worldToLocal(new Vector3().copy(u < 0 ? d.at(d.contactTime + u) : r.at(u)))
+        const gap = ballClearance(bat, ball, scale)
+        assert.ok(ms ? gap > 0 : Math.abs(gap) < 1e-6, 'seed ' + seed + ' at ' + ms + ' ms, gap ' + gap)
+        if (!ms) assert.ok(ball.z < -0.05 && Math.abs(ball.x) < 1e-6)
+        return tip
+      })
+      for (let i = times.length - 1; i >= 0; i--) {
+        const tip = sample(player, { ...g, replay: true, technique: true }, times[i] / 1000)
+        assert.ok(tip.distanceTo(live[i]) < 1e-7)
+      }
+    }
+  }
+})

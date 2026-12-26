@@ -113,6 +113,13 @@ export function battingPose(g, u, scale, clock) {
           ? smooth((Math.abs(result.aim) - 1.29) / 0.37)
           : 0
       rate = Math.max((sweep ? 0.14 : 0.22) * (1 - fine) + 0.02 * fine, clamp(pace / blade))
+      if (shot.type === 'drive') {
+        // Check the extension on a square drive at chest height or full
+        // reach until the ball clears the side of the blade.
+        const raised = smooth((opts.contact.y - 0.86) / 0.34)
+        const wide = smooth((opts.contact.x - 0.93) / 0.31)
+        rate *= 1 - 0.87 * Math.max(raised, wide) * smooth((Math.abs(result.aim) - 0.8) / 0.46)
+      }
     }
     // Keep the separation speed until the ball clears the blade. Then
     // ease to rest exactly as the feet start back to guard. Match the

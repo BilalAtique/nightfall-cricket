@@ -316,13 +316,17 @@ function batting(rig, t, opts) {
   const backFoot = cut || pull || (contact?.y ?? 0) >= 1.24,
     cross = cut || pull || sweep,
     block = type === 'defend'
-  const x = clamp(contact?.x ?? 0.32, -0.56, opts.edgeSide ? 1.416 : 1.28)
+  const cleanDrive = !cross && opts.deflection != null
+  const x = clamp(contact?.x ?? 0.32, -0.56, opts.edgeSide || cleanDrive ? 1.416 : 1.28)
   const radius = 0.036 / rig.root.scale.z
   const y = clamp(contact?.y ?? 0.45, radius, 2.06)
   const z = clamp(contact?.z ?? -0.65, -0.95, -0.33)
   const high = ramp(y, 0.46, 1.26)
   const low = 1 - ramp(y, 0.06, 0.42)
-  const shift = clamp((x - 0.32) * 0.7, -0.32, 0.3 + 0.071 * high)
+  // On the widest lines move the hips with the hands. Reserve the extra
+  // reach for a clean drive or block, preserving the path of a miss.
+  const chase = cleanDrive ? ramp(x, 0.96, 1.34) : 0
+  const shift = 0.14 * chase + clamp((x - 0.32) * 0.7, -0.32, 0.3 + 0.071 * high)
   // As the shoulders coil, counterbalance with the hips and the lead
   // shoulder. The eyes stay over the same line until the stride begins.
   const loaded = Math.sin(PI * ramp(t, 0, 0.415))
@@ -341,6 +345,7 @@ function batting(rig, t, opts) {
   // blend back into the high-ball action above shoulder height.
   const square = cut || pull ? ramp(y, 0.44, 0.82) * (1 - ramp(y, 1.47, 1.85)) : 0
   const rotate = square * hit * (1 - follow)
+  const brace = cleanDrive ? ramp(y, 0.94, 1.34) * hit * (1 - follow) : 0
   const rise = ramp(y, 1.651, 1.904) * hit * (1 - follow)
   const lean = -0.462 - 0.144 * low + 0.388 * high
   const depth = backFoot ? -0.032 + 0.104 * high : sweep ? -0.153 : -0.204 + 0.201 * high
@@ -359,6 +364,7 @@ function batting(rig, t, opts) {
       kneel * (0.232 - 0.13 * low + 0.013 * ramp(x, 0.55, 0.78) + follow * (0.004 + 0.09 * low)),
     mix(pickup.z, depth, transfer) -
       0.031 * rise -
+      0.16 * brace * ramp(t, 0.314, 0.446) -
       0.066 * kneel * (1 - ramp(x, -0.22, 0.08)) -
       (cut ? 0.255 : 0.042) * rotate +
       (0.006 + 0.047 * back) * loaded,
@@ -370,6 +376,7 @@ function batting(rig, t, opts) {
       follow * (turn - (block ? 0 : aim * 0.213)),
     mix(pickup.lean, lean, hit) -
       0.026 * loaded -
+      0.145 * brace -
       (cut ? 0.32 : 0.04) * rotate +
       follow * (block ? 0.035 : 0.313 - 0.19 * high) +
       0.071 * kneel,
@@ -500,6 +507,26 @@ function batting(rig, t, opts) {
     strike.x -= leg * (0.83 - 0.38 * ramp(y, 1.19, 1.7))
     strike.lerp(v(0, -1, 0), 1 - ramp(y, 0.038, 0.17)).normalize()
   }
+  // Raise the hands with a climbing ball, then tilt the toe up once
+  // the ball is above the gloves. Pointing the toe at the bowler here
+  // would leave only the edge of the blade facing the rebound.
+  const rising = cleanDrive ? ramp(y, 0.79, 1.02) : 0
+  if (rising) {
+    const angle = clamp(opts.deflection, -0.51, 0.51)
+    const offset = clamp((x - 0.24 - shift * 0.5) * 1.5, -0.64, 0.75)
+    const side = mix(offset, 0.56 + offset * 0.22 - 0.59 * (1 - ramp(x, -0.54, -0.18)), ramp(y, 1.1, 1.44))
+    const axis = v(
+      side,
+      1.8 * (y - 1.52),
+      -0.117 + 0.27 * side * angle - 0.245 * ramp(-exit, 1.34, 1.91),
+    ).normalize()
+    strike.lerp(axis, rising).normalize()
+    spot = mix(spot, 0.31 + 0.21 * ramp(x, 0.57, 1.09), rising)
+  }
+  if (chase) {
+    strike.z -= 0.275 * chase * ramp(y, 0.32, 0.81)
+    strike.normalize()
+  }
   const pitch = Math.atan2(-strike.z, -strike.y)
   const bank = Math.asin(strike.x)
   const squareRoll = Math.atan2(Math.sin(pitch) * strike.x, Math.cos(pitch))
@@ -510,6 +537,14 @@ function batting(rig, t, opts) {
     face = mix(face, clamp(squareRoll, -2.48, 2.48), Math.max(1 - ramp(x, -0.52, -0.15), ramp(y, 0.8, 1.25)))
   // On a skidding ball the shaft is already steep. Turn just the face.
   face += opts.exitAngle != null ? 0.43 * fine * (1 - plane) : 0.22 * fine * (1 - ramp(y, 0.055, 0.115))
+  if (rising) {
+    // Project the intended rebound normal onto the plane perpendicular
+    // to the handle. The bat and both gloves roll as one unit.
+    const normal = v(Math.sin(opts.deflection), loft ? 0.14 : -0.08, -Math.cos(opts.deflection))
+    const edge = v(1, 0, 0).addScaledVector(strike, -strike.x).normalize()
+    const front = v().crossVectors(edge, strike)
+    face = mix(face, Math.atan2(-edge.dot(normal), front.dot(normal)), rising)
+  }
   const normal = bladeNormal(strike, face)
   const acrossBlade = v().crossVectors(strike, normal)
   // A rising cross-bat shot takes the top edge. Otherwise match the
@@ -706,6 +741,7 @@ function batting(rig, t, opts) {
     grip.x -= 0.3 * (1 - ramp(x, -0.06, 0.24)) * ramp(t, 0.55, 0.67)
     grip.y -= 0.162 * rollOver + 0.04 * extend - 0.078 * ramp(t, 0.51, 0.57) + 0.048 * ramp(t, 0.57, 0.64)
     grip.z -= 0.128 * ramp(t, 0.45, 0.512) - 0.155 * ramp(t, 0.51, 0.64) + 0.135 * ramp(t, 0.64, 0.756)
+    if (rising) grip.z += 0.174 * ramp(y, 1.28, 1.65) * ramp(t, 0.45, 0.49) * (1 - ramp(t, 0.52, 0.62))
     motion.x -= 0.47 * extend
     // Keep the striking point on line until the hands start to turn over.
     motion.y += 0.61 * extend - 0.37 * straightDrive * ramp(t, 0.45, 0.521) * (1 - ramp(t, 0.52, 0.616))
@@ -749,6 +785,12 @@ function batting(rig, t, opts) {
     twist[0] += 0.22 * rollOver
     twist[1] -= 0.1 * rollOver
   }
+  if (rising) {
+    // Fold the leading elbow underneath the hands as the toe rises.
+    const tip = ramp(y, 1.14, 1.52) * ramp(t, 0.36, 0.46) * (1 - ramp(t, 0.47, 0.585))
+    elbows[0] += 2.07 * tip
+    twist[0] += 0.12 * tip
+  }
   if (cut && square) {
     // Fold the lower elbow under the grip until the toe has cleared it.
     const pose = ramp(t, 0.32, 0.43) * (1 - ramp(t, 0.47, 0.56)) * square
@@ -765,6 +807,8 @@ function batting(rig, t, opts) {
     const dodge = (offset >= 0 ? 1 : -1) * Math.max(0, clearance - Math.abs(offset))
     grip.x -= dodge * late * ramp(t, 0.16, 0.201 + 0.03 * ramp(y, 1, 1.4)) * (1 - ramp(t, 0.28, 0.374))
   }
+  // Keep a rushed block close to the chest until the blade is upright.
+  if (rising && block) grip.z += rising * 0.071 * ramp(t, 0.355, 0.408) * (1 - ramp(t, 0.408, 0.45))
   const direction = bladeDirection(motion.x, motion.y)
   if (opts.edgeBall && Math.abs(t - 0.45) < 0.08) {
     // Steer both hands together as the rim brushes the ball. Only guide
