@@ -928,3 +928,21 @@ test('the round cane neck fits inside the turned edge of the bat grip', () => {
     assert.ok(Math.max(...join) <= 0.019)
   }
 })
+
+test('the wrap and handle cap share a complete seam at both mesh densities', () => {
+  for (const detail of ['high', 'low']) {
+    const player = createPlayer({ role: 'batter', detail })
+    const points = player.batTip.parent.geometry.attributes.position
+    const seam = new Map()
+    for (let i = 0; i < points.count; i++) {
+      if (Math.abs(points.getY(i) - 0.143) > 1e-6) continue
+      const key = [points.getX(i), points.getZ(i)].map((x) => Math.round(x * 1e6)).join(',')
+      seam.set(key, (seam.get(key) ?? 0) + 1)
+    }
+    // Each cap vertex needs a matching grip vertex. One grip vertex
+    // occurs twice because the texture unwraps there.
+    assert.ok(seam.size >= 7)
+    assert.equal([...seam.values()].filter((count) => count === 3).length, 1)
+    for (const count of seam.values()) assert.ok(count === 2 || count === 3)
+  }
+})
