@@ -704,7 +704,7 @@ function advance(rig, t, opts, retreat, recover = false) {
     // Bring the handle around the front of the body, clear of the helmet.
     const arc = Math.sin(PI * release)
     grip.lerp(shot.grip, 1 - release)
-    grip.x += 0.265 * arc
+    grip.x += (opts.type === 'defend' ? 0.265 : 0.085) * arc
     blade.lerp(shot.blade, 1 - release)
     if (opts.type === 'defend') {
       grip.y += 0.14 * arc
@@ -714,16 +714,19 @@ function advance(rig, t, opts, retreat, recover = false) {
       // Drop the toe around the outside, keeping the shaft away from
       // both forearms even as the bat rotates through horizontal.
       const down = ramp(t, 0.105, 0.55)
-      const pitch = mix(shot.pitch, -0.55, down)
+      const pitch = mix(shot.pitch, -0.55, down) - 0.31 * arc
       const bank = mix(shot.bank, 0.13, down) + 1.16 * arc
       const arcBlade = bladeDirection(pitch, bank)
       blade
         .copy(arcBlade)
         .lerp(v(0.078 + 0.15 * motion, -0.861 + 0.56 * motion, 0.486 + 0.407 * motion), ramp(t, 0.55, 0.67))
-      grip.y -= 0.184 * arc
-      grip.z -= 0.14 * arc
-      shot.twist[1] += 0.94 * arc
-      shot.elbows[1] -= 0.36 * arc
+      // Carry the handle out in front while lowering the toe. Unwind the
+      // blade with both elbows so the top forearm stays behind the grip.
+      grip.y -= 0.034 * arc
+      grip.z -= 0.495 * arc
+      shot.angle += 1.4 * arc
+      shot.elbows[0] += 0.48 * arc
+      shot.elbows[1] += 0.48 * arc
     }
   }
   const elbows = shot?.elbows ?? guardElbows.map((angle, i) => mix(angle, stance.elbows[i], settled))

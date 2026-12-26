@@ -141,9 +141,11 @@ test('the wrists meet the glove heels and both hands stay on the handle througho
         ['pull', 0.21, 1.04, -1.27],
         ['cut', 0.75, 1.02, 1.3],
       ]) {
-        for (let n = 0; n <= 40; n++) {
-          player.pose('shot', n / 40, { type, aim, contact: { x, y, z: -0.65 } })
-          check()
+        for (const action of ['shot', 'recover']) {
+          for (let n = 0; n <= 40; n++) {
+            player.pose(action, n / 40, { type, aim, contact: { x, y, z: -0.65 } })
+            check()
+          }
         }
       }
     }
@@ -182,7 +184,7 @@ test('a straight drive presents a vertical blade and extends the front arm beyon
   }
 })
 
-test('both gloves keep their purchase from pickup through the finish', () => {
+test('both gloves keep their purchase from pickup to the return to guard', () => {
   const player = createPlayer({ role: 'batter' })
   const bat = player.batTip.parent
   const gloves = player.root.children.filter((node) => node.name === 'hand')
@@ -199,15 +201,17 @@ test('both gloves keep their purchase from pickup through the finish', () => {
     // A fixed distance between hand centres alone misses two fists
     // turning in opposite directions. Measure each in handle coordinates.
     const bounds = gloves.map(() => [Infinity, -Infinity])
-    for (let i = 0; i <= 200; i++) {
-      player.pose('shot', i / 200, { type, contact: { x, y, z: -0.65 }, aim, loft })
-      const inverse = bat.quaternion.clone().invert()
-      gloves.forEach((glove, j) => {
-        const facing = new Vector3(0, 0, 1).applyQuaternion(glove.quaternion).applyQuaternion(inverse)
-        const yaw = Math.atan2(facing.x, facing.z)
-        bounds[j][0] = Math.min(bounds[j][0], yaw)
-        bounds[j][1] = Math.max(bounds[j][1], yaw)
-      })
+    for (const action of ['shot', 'recover']) {
+      for (let i = 0; i <= 200; i++) {
+        player.pose(action, i / 200, { type, contact: { x, y, z: -0.65 }, aim, loft })
+        const inverse = bat.quaternion.clone().invert()
+        gloves.forEach((glove, j) => {
+          const facing = new Vector3(0, 0, 1).applyQuaternion(glove.quaternion).applyQuaternion(inverse)
+          const yaw = Math.atan2(facing.x, facing.z)
+          bounds[j][0] = Math.min(bounds[j][0], yaw)
+          bounds[j][1] = Math.max(bounds[j][1], yaw)
+        })
+      }
     }
     for (const [min, max] of bounds) {
       assert.ok(max - min < Math.PI / 7.5, type + ' glove rotated over 24 degrees against the handle')
