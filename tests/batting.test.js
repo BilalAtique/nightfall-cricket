@@ -588,3 +588,67 @@ test('a spin retreat lifts clear of the turf and lands on the stumping frame aft
     assert.ok(rear.getWorldPosition(new Vector3()).distanceTo(planted) < 1e-6)
   }
 })
+
+test('the follow-through eases into recovery without freezing or racing through the turn', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    player.root.scale.x = hand
+    const d = makeDelivery({ seed: 19, hand, style: 'spin', speed: 83, length: 5.65, line: 0 })
+    for (const [type, loft] of [
+      ['drive', true],
+      ['drive', false],
+      ['sweep', false],
+      ['defend', false],
+    ]) {
+      const shot = { type, loft, timing: 0, aim: type === 'sweep' ? -1.27 * hand : 0 }
+      const r = resolveShot({ delivery: d, ...shot })
+      assert.ok(r.hit)
+      const g = { d, shot, r }
+      const phase = (ms) => battingPose(g, ms / 1000, player.root.scale, 0).t
+      let prev = phase(0)
+      for (let ms = 5; ms < 500; ms += 5) {
+        const t = phase(ms)
+        assert.ok(t > prev && t - prev < 0.009, type + ' stopped or surged at ' + ms)
+        prev = t
+      }
+      assert.ok(1 - prev < 0.0002)
+      const end = sample(player, g, 0.5)
+      assert.ok(end.distanceTo(sample(player, g, 0.4999)) < 0.00001)
+      assert.ok(end.distanceTo(sample(player, g, 0.5001)) < 0.00001)
+    }
+  }
+})
+
+test('Bat cam keeps the trail on a mistimed blade when stepping back through the finish', () => {
+  const scene = new Scene()
+  const draw = createBatPath(scene)
+  const trail = scene.children[0]
+  const vertices = trail.geometry.attributes.position
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    player.root.scale.x = hand
+    const d = makeDelivery({ seed: 19, hand, style: 'pace', speed: 140, length: 7.8, line: -0.48 * hand })
+    for (const timing of [-0.224, 0.221]) {
+      const shot = { type: 'drive', aim: -0.94 * hand, timing }
+      const r = resolveShot({ delivery: d, ...shot })
+      assert.ok(!r.hit)
+      const g = { technique: true, path: true, d, shot, r }
+      const strike = timing < 0 ? -0.126 : 0.145
+      const frames = []
+      for (const u of [strike - 0.00058, strike + 0.0672, strike + 0.27]) {
+        draw(g, player, u)
+        assert.ok(trail.visible && trail.material.opacity > 0.8)
+        const toe = new Vector3().fromBufferAttribute(vertices, vertices.count - 1)
+        assert.ok(toe.distanceTo(sample(player, g, u)) < 1e-6, 'path drifted away from the toe')
+        frames.push({ u, data: vertices.array.slice(), opacity: trail.material.opacity })
+      }
+      draw(g, player, strike + 0.37)
+      assert.equal(trail.visible, false)
+      for (const frame of frames.reverse()) {
+        draw(g, player, frame.u)
+        assert.equal(trail.material.opacity, frame.opacity)
+        assert.deepEqual(vertices.array, frame.data)
+      }
+    }
+  }
+})

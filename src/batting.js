@@ -37,6 +37,12 @@ export function battingStep(g, u, dt, rate) {
   return beforeTap + (dt - beforeTap / rate) * limit
 }
 
+// A hit is locked to contact. A missed bat passes the crease early or late.
+// Use this same origin for the swing, its follow-through and the replay trail.
+export function swingDelay({ shot, r, pending }) {
+  return shot?.timing != null && !(r || pending)?.hit ? Math.max(-0.126, Math.min(0.145, shot.timing)) : 0
+}
+
 // Measure from the instant the ball reaches the striker. The live batter
 // doesn't know the chosen shot until the tap. A replay does, so both must
 // share the same pickup until that instant.
@@ -68,7 +74,7 @@ export function battingPose(g, u, scale, clock) {
   }
   const swung = shot?.timing != null
   const result = r || g.pending
-  const delay = swung && !result?.hit ? Math.max(-0.126, Math.min(0.145, shot.timing)) : 0
+  const delay = swingDelay(g)
   const cue = swung ? Math.max(start, Math.min(-0.001, shot.timing - 0.145)) : Infinity
   // Estimate the horizontal face normal from the change in ball velocity.
   // Both speeds are in km/h. An edge glances away from the face.
@@ -89,8 +95,9 @@ export function battingPose(g, u, scale, clock) {
     deflection = Math.max(-limit, Math.min(limit, Math.atan2(lateral, forward)))
   }
   const finish = (time) => {
-    let elapsed = time - delay
-    if (deflection != null && elapsed < 0.155) {
+    const elapsed = time - delay
+    let rate = 1
+    if (deflection != null) {
       // Let the ball clear the bat on a checked stroke. Compare its pace
       // along the swing with the rig's exit speed at the lower blade (m/s).
       const pace = (result.speed / 3.6) * Math.cos(hand * result.aim - deflection * 0.55)
@@ -98,10 +105,17 @@ export function battingPose(g, u, scale, clock) {
       // lever moves faster for the same amount of wrist rotation.
       const sweep = shot.type === 'sweep'
       const blade = (shot.type === 'defend' ? 5 : sweep ? 40 : 27) * scale.z
-      const rate = Math.max(sweep ? 0.14 : 0.22, clamp(pace / blade))
-      elapsed *= rate + (1 - rate) * smooth((elapsed - 0.035) / 0.12)
+      rate = Math.max(sweep ? 0.14 : 0.22, clamp(pace / blade))
     }
-    return clamp(0.45 + elapsed / 0.63)
+    // Keep the separation speed until the ball clears the blade. Then
+    // ease to rest exactly as the feet start back to guard. Match the
+    // incoming slope so a checked shot never races to catch up.
+    const clear = 0.035
+    if (elapsed <= clear) return 0.45 + (elapsed * rate) / 0.63
+    const atClearance = 0.45 + (clear * rate) / 0.63
+    const duration = 0.5 - clear
+    const t = clamp((elapsed - clear) / duration)
+    return atClearance + (1 - atClearance) * smooth(t) + ((rate * duration) / 0.63) * t * (1 - t) ** 2
   }
   // A late tap leaves less than the normal 145 ms to reach the ball.
   // A block already has a short pickup. A miss can finish after the ball.
