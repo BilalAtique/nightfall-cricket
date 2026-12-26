@@ -530,6 +530,9 @@ function batting(rig, t, opts) {
     const extend = ramp(t, 0.45, 0.542)
     const rollOver = ramp(t, 0.567, 0.775)
     grip.x -= 0.21 * ramp(t, 0.473, 0.64)
+    // On a leg-side line the hips have shifted toward the ball. Bring the
+    // finish across with them so the shaft clears the leading forearm.
+    grip.x -= 0.3 * (1 - ramp(x, -0.06, 0.24)) * ramp(t, 0.55, 0.67)
     if (loft) {
       grip.x += 0.093 * rollOver
       grip.z -= 0.045 * rollOver

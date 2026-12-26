@@ -136,6 +136,8 @@ test('the wrists meet the glove heels and both hands stay on the handle througho
       }
       for (const [type, x, y, aim] of [
         ['drive', 0.32, 0.45, 0],
+        ['drive', -0.086, 1.004, 0.769],
+        ['drive', -0.165, 0.596, -0.01],
         ['defend', 0.31, 0.23, 0],
         ['sweep', 0.31, 0.51, -1.34],
         ['pull', 0.21, 1.04, -1.27],
