@@ -182,7 +182,17 @@ function curve(t, keys) {
   )
 }
 
-function hold(rig, grip, blade, faceAngle = 0, elbows, transfer = 0, twist, ground = false) {
+function hold(
+  rig,
+  grip,
+  blade,
+  faceAngle = 0,
+  elbows,
+  transfer = 0,
+  twist,
+  ground = false,
+  leanLimit = 0.054,
+) {
   const bat = rig.bat
   blade.normalize()
   const target = transfer ? v().copy(grip) : null
@@ -205,7 +215,7 @@ function hold(rig, grip, blade, faceAngle = 0, elbows, transfer = 0, twist, grou
   if (target) {
     // Lean a few centimetres over an awkward line instead of stretching
     // the elbows or moving the contact point off the ball. Solve legs last.
-    const lean = target.sub(grip).clampLength(0, 0.054).multiplyScalar(transfer)
+    const lean = target.sub(grip).clampLength(0, leanLimit).multiplyScalar(transfer)
     rig.torso.position.add(lean)
     rig.head.position.add(lean)
     grip.add(lean)
@@ -229,6 +239,14 @@ function hold(rig, grip, blade, faceAngle = 0, elbows, transfer = 0, twist, grou
 
 function bladeDirection(pitch, bank) {
   return v(Math.sin(bank), -Math.cos(pitch) * Math.cos(bank), -Math.sin(pitch) * Math.cos(bank))
+}
+
+function bladeNormal(direction, face) {
+  const edge = v(1, 0, 0).addScaledVector(direction, -direction.x).normalize()
+  return v()
+    .crossVectors(edge, direction)
+    .multiplyScalar(Math.cos(face))
+    .addScaledVector(edge, -Math.sin(face))
 }
 
 // Boot marks and the fully raised guard are shared by walk-in, pickup,
@@ -298,7 +316,7 @@ function batting(rig, t, opts) {
   const backFoot = cut || pull || (contact?.y ?? 0) >= 1.24,
     cross = cut || pull || sweep,
     block = type === 'defend'
-  const x = clamp(contact?.x ?? 0.32, -0.56, 1.28)
+  const x = clamp(contact?.x ?? 0.32, -0.56, opts.edgeSide ? 1.416 : 1.28)
   const radius = 0.036 / rig.root.scale.z
   const y = clamp(contact?.y ?? 0.45, radius, 2.06)
   const z = clamp(contact?.z ?? -0.65, -0.95, -0.33)
@@ -466,31 +484,49 @@ function batting(rig, t, opts) {
     if (!sweep)
       spot = mix(spot, cut ? 0.325 + 0.12 * ramp(x, 0.42, 1.07) : 0.435 + 0.09 * ramp(x, 0.4, 1), square)
   }
+  if (opts.edgeSide) {
+    // Reach around an inside edge, keep a high nick out in front and
+    // stand the blade up for a yorker so the entire bevel clears the turf.
+    const wide = ramp(x, 1.02, 1.32)
+    const leg = 1 - ramp(x, -0.52, -0.18)
+    const highEdge = ramp(y, 0.78, 1.08)
+    strike.z *= 1 - 0.42 * highEdge
+    strike.z -= 0.4 * wide + 0.08 * leg
+    strike.x -= leg * (0.83 - 0.38 * ramp(y, 1.19, 1.7))
+    strike.lerp(v(0, -1, 0), 1 - ramp(y, 0.038, 0.17)).normalize()
+  }
   const pitch = Math.atan2(-strike.z, -strike.y)
   const bank = Math.asin(strike.x)
-  const roll = clamp(Math.atan2(Math.sin(pitch) * strike.x, Math.cos(pitch)), -1.52, 1.52)
+  const squareRoll = Math.atan2(Math.sin(pitch) * strike.x, Math.cos(pitch))
+  const roll = clamp(squareRoll, -1.52, 1.52)
   let face = (roll - (block ? 0.018 : 0.232 * across)) * (1 - align) - faceTurn
   if (plane) face = mix(face, squareFace, plane)
+  if (opts.edgeSide)
+    face = mix(face, clamp(squareRoll, -2.48, 2.48), Math.max(1 - ramp(x, -0.52, -0.15), ramp(y, 0.8, 1.25)))
   // On a skidding ball the shaft is already steep. Turn just the face.
   face += 0.22 * fine * (1 - ramp(y, 0.055, 0.115))
-  // Contact is the centre of the ball. Place the flat willow face, 17 mm
-  // in front of the bat axis, tangent to the ball at the hitting instant.
-  const edge = v(1, 0, 0).addScaledVector(strike, -strike.x).normalize()
-  const normal = v()
-    .crossVectors(edge, strike)
-    .multiplyScalar(Math.cos(face))
-    .addScaledVector(edge, -Math.sin(face))
+  const normal = bladeNormal(strike, face)
+  const acrossBlade = v().crossVectors(strike, normal)
+  // A rising cross-bat shot takes the top edge. Otherwise match the
+  // inside or outside edge to the side the ball travels on.
+  const nick = opts.edgeSide && acrossBlade.y > 0.5 && y > 0.81 ? 1 : opts.edgeSide || 0
+  const ballOffset = nick ? 0 : 0.017 + radius
+  const edgeOffset = nick * (0.054 + radius)
   // Slide the strike point down the face for a yorker. Set the grip
   // height from the toe first so the ground constraint in hold() never
   // has to move the bat off the ball at impact.
-  const ballOffset = 0.017 + radius
   if ((!cross || sweep) && y < 0.23) {
-    const drop = toeDrop(-strike.y, v().crossVectors(strike, normal).y, normal.y)
-    const height = drop + normal.y * ballOffset
+    const drop = toeDrop(-strike.y, acrossBlade.y, normal.y)
+    const height = drop + normal.y * ballOffset + acrossBlade.y * edgeOffset
     const grounded = clamp((height + 0.005 - y) / -strike.y, sweep ? 0.338 : 0.56, sweep ? 0.72 : 0.718)
     spot = mix(sweep ? Math.max(spot, grounded) : grounded, spot, ramp(y, 0.12, 0.23))
   }
-  const hands = v(x, y, z).addScaledVector(strike, -spot).addScaledVector(normal, -ballOffset)
+  // The full 108 mm blade width ends where the rounded toe begins.
+  if (nick) spot = Math.min(spot, 0.703)
+  const hands = v(x, y, z)
+    .addScaledVector(strike, -spot)
+    .addScaledVector(normal, -ballOffset)
+    .addScaledVector(acrossBlade, -edgeOffset)
   const finish = block
     ? v(hands.x + 0.172 * (1 - ramp(x, -0.35, 0.06)), hands.y + 0.015, hands.z - 0.028)
     : sweep
@@ -715,7 +751,19 @@ function batting(rig, t, opts) {
     elbows[1] -= 1.89 * pose
   }
   const direction = bladeDirection(motion.x, motion.y)
-  hold(rig, grip, direction, motion.z, elbows, reach, twist, !cross || sweep)
+  if (opts.edgeBall && Math.abs(t - 0.45) < 0.08) {
+    // Steer both hands together as the rim brushes the ball. Only guide
+    // the blade while the ball is close to its plane, then release it.
+    const faceNormal = bladeNormal(direction, motion.z)
+    const side = v().crossVectors(direction, faceNormal).multiplyScalar(nick)
+    const relative = v().subVectors(opts.edgeBall, grip)
+    const depth = Math.abs(relative.dot(faceNormal))
+    const clearance = Math.abs(edgeOffset) + 0.08 * depth
+    const give = clamp(clearance - relative.dot(side), 0, 0.046)
+    const weight = (1 - ramp(depth, 0.055, 0.15)) * (1 - ramp(Math.abs(t - 0.45), 0.025, 0.08))
+    grip.addScaledVector(side, -give * weight)
+  }
+  hold(rig, grip, direction, motion.z, elbows, reach, twist, !cross || sweep, nick ? 0.084 : 0.054)
   const lead = backFoot ? ramp(t, 0.232, 0.408) : stride
   // Open the stride across the leg-side line. A straight step into a
   // wide ball leaves the knee and shin directly in the bat's path.

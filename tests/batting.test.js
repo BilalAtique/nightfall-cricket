@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Scene, Vector3 } from 'three'
+import { Scene, Triangle, Vector3 } from 'three'
 import { battingPose, battingStep } from '../src/batting.js'
 import { createBatPath } from '../src/bat-path.js'
 import { createPlayer } from '../src/players.js'
@@ -365,6 +365,67 @@ test('the top hand follows the forearm as the drive turns over', () => {
         .applyQuaternion(arm.quaternion)
         .applyQuaternion(hand.quaternion.clone().invert())
       assert.ok(axis.angleTo(palm) < Math.PI / 3, 'top wrist folds past 60 degrees at phase ' + i / 200)
+    }
+  }
+})
+
+function willowClearance(bat, local, scale) {
+  const { index, attributes } = bat.geometry
+  const tri = new Triangle()
+  const point = new Vector3()
+  let gap = Infinity
+  for (let i = 0; i < index.count; i += 3) {
+    tri.a.fromBufferAttribute(attributes.position, index.getX(i))
+    tri.b.fromBufferAttribute(attributes.position, index.getX(i + 1))
+    tri.c.fromBufferAttribute(attributes.position, index.getX(i + 2))
+    tri.closestPointToPoint(local, point)
+    gap = Math.min(gap, point.distanceTo(local))
+  }
+  return gap * scale - 0.036
+}
+
+test('edges brush the rim and travel behind the wicket without passing through the bat', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    const bat = player.batTip.parent
+    const scale = hand === 1 ? 0.961 : 1.039
+    player.root.scale.set(hand * scale, scale, scale)
+    for (const [seed, type, style, length, line, aim, timing] of [
+      [435, 'drive', 'pace', 8.53, 0.18, 0.2304, -0.104],
+      [163, 'cut', 'pace', 0.75, 0, 1.36, 0.084],
+      [1001, 'defend', 'slower', 5.5, 0, 0, -0.154],
+      [419, 'sweep', 'spin', 8.53, 0, -1.21, -0.104],
+      [502, 'pull', 'slower', 0.75, -0.21, -1.19, -0.113],
+    ]) {
+      const d = makeDelivery({
+        seed,
+        hand,
+        style,
+        length,
+        line: line * hand,
+        speed: style === 'spin' ? 83 : 135,
+      })
+      const shot = { type, aim: aim * hand, timing }
+      const r = resolveShot({
+        delivery: d,
+        ...shot,
+        simVersion: type === 'defend' || type === 'pull' ? 1 : 2,
+      })
+      assert.ok(r.edge && r.at(0.01).z > d.contact.z)
+      const g = { d, shot, r }
+      const impact = sample(player, g, 0)
+      const ball = bat.worldToLocal(new Vector3().copy(d.contact))
+      assert.ok(Math.abs(ball.x) > 0.08 && ball.y < -0.18, 'edge met the middle or handle')
+      if (type === 'drive' || type === 'defend') assert.equal(Math.sign(ball.x), Math.sign(hand * r.aim))
+      assert.ok(Math.abs(willowClearance(bat, ball, scale)) < 0.00001)
+      for (const ms of [-5, -2, -1, -0.1, 0.1, 1, 2, 5, 10, 20, 30]) {
+        const u = ms / 1000
+        const toe = sample(player, g, u)
+        const local = bat.worldToLocal(new Vector3().copy(u < 0 ? d.at(d.contactTime + u) : r.at(u)))
+        assert.ok(willowClearance(bat, local, scale) > 0, type + ' clipped at ' + ms + ' ms')
+        if (u < 0) assert.ok(toe.distanceTo(sample(player, { d, shot, pending: r }, u)) < 1e-7)
+      }
+      assert.ok(impact.distanceTo(sample(player, g, 0)) < 1e-7)
     }
   }
 })

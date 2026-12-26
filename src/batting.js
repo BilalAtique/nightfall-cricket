@@ -96,7 +96,8 @@ export function battingPose(g, u, scale, clock) {
   }
   const finish = (time) => {
     const elapsed = time - delay
-    let rate = 1
+    // A glancing stroke still follows through as the ball runs past.
+    let rate = result?.edge ? 0.64 : 1
     if (deflection != null) {
       // Let the ball clear the bat on a checked stroke. Compare its pace
       // along the swing with the rig's exit speed at the lower blade (m/s).
@@ -120,10 +121,18 @@ export function battingPose(g, u, scale, clock) {
   // A late tap leaves less than the normal 145 ms to reach the ball.
   // A block already has a short pickup. A miss can finish after the ball.
   const hurry = swung && !delay && shot.type !== 'defend' ? smooth((shot.timing - 0.016) / 0.074) : 0
+  // Use the recorded exit side in the batter's local frame. Never move
+  // the ball or change the shot result to fit the rendered bat.
+  const edgeSide = result?.edge ? Math.sign(hand * result.aim) : 0
+  const nearby = edgeSide && Math.abs(u) < 0.1 && (u < 0 ? d.at(d.contactTime + u) : result.at(u))
   const opts = {
     ...shot,
     missed: swung && result?.hit === false,
     deflection,
+    edgeSide,
+    edgeBall: nearby
+      ? { x: (nearby.x - guard) / scale.x, y: nearby.y / scale.y, z: (nearby.z - z) / scale.z }
+      : null,
     hurry,
     aim: hand * (shot?.aim ?? 0),
     contact: { x: (d.contact.x - guard) / scale.x, y: d.contact.y / scale.y, z: -0.65 / scale.z },
