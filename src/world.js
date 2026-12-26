@@ -497,10 +497,19 @@ export class World {
         if (take && after >= r.fieldTime) dist = stretch
         x += (dist * dx) / len
         z += (dist * dz) / len
-        if (dist > 0 && dist < stretch) {
+        // A short backing-up step does not need a full sprint and turn.
+        const shuffle = keeper && !take && stretch < 1.2
+        if (!shuffle && dist > 0 && dist < stretch) {
           yaw = Math.atan2(-dx, -dz)
           action = 'run'
           t = moving * 2.65
+        }
+        if (keeper && !shuffle && !take && dist === stretch && r.receiverIndex !== j) {
+          const settle = smooth((moving - stretch / 5.2) / 0.26)
+          if (settle < 1) {
+            yaw = mix(Math.atan2(-dx, -dz), yaw, settle)
+            opts = { from: { action: 'run', t: moving * 2.65 }, blend: settle }
+          }
         }
         if (take && after > r.fieldTime - 0.24) {
           yaw = Math.atan2(-dx, -dz)
@@ -574,8 +583,9 @@ export class World {
           if (react < 1) opts = { from: { action: 'ready', t: clock + 0.3 }, blend: react }
         }
         if (action === 'throw' && after > r.throwTime + 0.53) action = 'idle'
-        if (r.wicket && after > r.duration + 0.09) {
-          const elapsed = after - r.duration - 0.09
+        const appeal = Math.max(keeper ? 0.21 : 0, r.duration + 0.09)
+        if (r.wicket && after > appeal) {
+          const elapsed = after - appeal
           opts = elapsed < 0.22 ? { from: { action, t, opts }, blend: smooth(elapsed / 0.22) } : {}
           action = 'celebrate'
           t = clamp(elapsed * 1.5)
