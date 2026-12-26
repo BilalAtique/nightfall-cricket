@@ -188,6 +188,65 @@ test('a straight drive presents a vertical blade and extends the front arm beyon
   }
 })
 
+test('the drive keeps the wrists behind the handle and sends the hitting point down the pitch', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    const arms = player.root.children.filter((node) => node.name === 'forearm')
+    const gloves = player.root.children.filter((node) => node.name === 'hand')
+    const palms = [new Vector3(60, -24, 5), new Vector3(46, -14, -18)]
+    const bat = player.batTip.parent
+    for (const scale of [0.961, 1.039]) {
+      player.root.scale.set(hand * scale, scale, scale)
+      for (const length of [5.5, 6.55, 8.55]) {
+        const d = makeDelivery({ seed: 19, hand, speed: 140, style: 'pace', length, line: 0 })
+        const shot = { type: 'drive', aim: 0, timing: 0 }
+        const g = { d, shot, r: resolveShot({ delivery: d, ...shot }) }
+        assert.ok(g.r.hit && !g.r.edge)
+        sample(player, g, 0)
+        // Track the same point on the willow, even when a yorker meets the toe.
+        const point = bat.worldToLocal(new Vector3().copy(d.contact))
+        point.z = -0.017
+        const line = bat.localToWorld(point.clone()).x
+        for (let ms = -130; ms <= 34; ms += 2) {
+          sample(player, g, ms / 1000)
+          for (let i = 0; i < 2; i++) {
+            const axis = new Vector3(0, 1, 0)
+              .applyQuaternion(arms[i].quaternion)
+              .applyQuaternion(gloves[i].quaternion.clone().invert())
+            const bend = (axis.angleTo(palms[i]) * 180) / Math.PI
+            assert.ok(bend < (i ? 66 : 55), 'wrist ' + i + ' bent ' + bend + ' degrees at ' + ms)
+          }
+          const drift = Math.abs(bat.localToWorld(point.clone()).x - line)
+          if (ms >= -20) assert.ok(drift < 0.22, 'bat cut across the incoming ball')
+          if (ms > 0) assert.ok(drift < 0.05, 'blade turned out of line too soon')
+        }
+      }
+    }
+  }
+})
+
+test('the straight downswing clears the back pad before reaching a full ball', () => {
+  const player = createPlayer({ role: 'batter' })
+  const bat = player.batTip.parent
+  const pad = player.root.children.filter((node) => node.name === 'shin')[1]
+  const vertices = pad.geometry.attributes.position
+  const point = new Vector3()
+  player.root.scale.setScalar(1.039)
+  const d = makeDelivery({ seed: 19, hand: 1, speed: 140, style: 'pace', length: 7.47, line: -0.012 })
+  const shot = { type: 'drive', aim: 1.27, timing: -0.073 }
+  const g = { d, shot, r: resolveShot({ delivery: d, ...shot }) }
+  for (let ms = -36; ms <= -8; ms++) {
+    sample(player, g, ms / 1000)
+    pad.updateWorldMatrix(true, false)
+    const toBat = bat.matrixWorld.clone().invert().multiply(pad.matrixWorld)
+    for (let i = 0; i < vertices.count; i++) {
+      const { x, y, z } = point.fromBufferAttribute(vertices, i).applyMatrix4(toBat)
+      if (y < -0.73 || y > -0.19) continue
+      assert.ok(Math.abs(x) > 0.054 || Math.abs(z - 0.002) > 0.019, 'blade hit back pad at ' + ms)
+    }
+  }
+})
+
 function lowestPoint(mesh) {
   const vertices = mesh.geometry.attributes.position
   const point = new Vector3()

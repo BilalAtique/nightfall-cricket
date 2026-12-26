@@ -510,6 +510,9 @@ function batting(rig, t, opts) {
         : cut
           ? v(0.221 + shift * 0.7, 1.112 + 0.134 * high, -0.729)
           : v(0.16 + shift * 0.62 + 0.171 * across, 1.173 + 0.168 * high - 0.149 * low, -0.757)
+  // On a straight drive the top hand guides the blade down beside the
+  // back pad. Allow more of a loop for wide balls and leg-side reaches.
+  const straightDrive = block ? 0 : straight * ramp(x, 0.12, 0.33) * (1 - ramp(x, 0.58, 0.95))
   // A forward block moves the hands toward the ball earlier and arrests
   // the swing close to the pad. When rushed, omit the extra loop behind
   // the shoulder and bring the hands forward from the common pickup.
@@ -526,12 +529,14 @@ function batting(rig, t, opts) {
     [
       0.357,
       0.547 + shift * 0.41,
-      block ? mix(1.01, hands.y, 0.57) : 1.039 + 0.16 * high - 0.159 * kneel,
+      block ? mix(1.01, hands.y, 0.57) : 1.039 + 0.16 * high - 0.159 * kneel - 0.031 * low * straightDrive,
       block ? mix(-0.028, hands.z, 0.6) : 0.044 + 0.074 * back - 0.2 * straight - 0.09 * hurry,
     ],
     [
       0.402,
-      mix(hands.x, 0.482, 0.404) + (block ? 0.03 : 0.115) + 0.073 * (1 - ramp(x, -0.022, 0.26)),
+      mix(hands.x, 0.482, 0.404) +
+        (block ? 0.03 : 0.115 - 0.052 * straightDrive) +
+        0.073 * (1 - ramp(x, -0.022, 0.26)),
       mix(hands.y, 1.045 + 0.182 * high - 0.203 * kneel, 0.373),
       mix(hands.z, 0.11, block ? 0.112 : 0.311),
     ],
@@ -546,12 +551,24 @@ function batting(rig, t, opts) {
     [0, pickup.pitch, pickup.bank, 0],
     [0.16, -1.914, 0.18, -0.22],
     [0.166, -1.94, 0.182, -0.228],
-    [0.251, block ? -1.417 : (backFoot ? -2.174 : -2.537) + 0.85 * hurry, 0.222 + 0.114 * back, -0.405],
-    [0.325, block ? -0.78 : -2.105 + 0.76 * hurry, 0.27 + 0.13 * back, -0.217],
+    [
+      0.251,
+      block ? -1.417 : (backFoot ? -2.174 : -2.537) + 0.85 * hurry,
+      0.222 + 0.114 * back,
+      -0.405 + 0.145 * straightDrive,
+    ],
+    [
+      0.325,
+      block ? -0.78 : -2.105 + 0.76 * hurry + 0.032 * straightDrive,
+      0.27 + 0.13 * back,
+      -0.217 - 0.208 * straightDrive,
+    ],
     [
       0.386,
-      block ? mix(-0.4, pitch, 0.25) : -0.934 + 0.338 * high + 0.24 * hurry,
-      block ? mix(0.196, bank, 0.6) : 0.334 + 0.653 * high + 0.412 * kneel,
+      block ? mix(-0.4, pitch, 0.25) : -0.934 + 0.1 * straightDrive + 0.338 * high + 0.24 * hurry,
+      block
+        ? mix(0.196, bank, 0.6)
+        : mix(0.334 + 0.653 * high + 0.412 * kneel, bank + 0.263 + 0.057 * low, straightDrive),
       face * 0.398,
     ],
     [0.45, pitch, bank, face],
@@ -624,6 +641,13 @@ function batting(rig, t, opts) {
       straight * (0.11 + 0.55 * ramp(y, 0.4, 0.82)) * ramp(t, 0.356, 0.45) * (1 - ramp(t, 0.49, 0.57))
     elbows[1] -= straight * 0.44 * ramp(t, 0.4, 0.47) * (1 - ramp(t, 0.482, 0.565))
   }
+  if (straightDrive) {
+    // Fold the rear elbow as the bat rises, then tuck it in again as
+    // the handle passes the hip. Keep both gloves fixed to the shaft.
+    const fold = ramp(t, 0.16, 0.246) * (1 - ramp(t, 0.273, 0.424))
+    const tuck = ramp(t, 0.356, 0.438) * (1 - ramp(t, 0.45, 0.51))
+    elbows[1] -= straightDrive * (0.95 * fold + 0.32 * tuck)
+  }
   // After contact roll the whole bat between the elbows. Turning the gloves
   // independently pulls the thumbs apart and folds the leading wrist.
   if (!cross && !block && t > 0.45) {
@@ -638,7 +662,8 @@ function batting(rig, t, opts) {
     grip.y -= 0.162 * rollOver + 0.04 * extend - 0.078 * ramp(t, 0.51, 0.57) + 0.048 * ramp(t, 0.57, 0.64)
     grip.z -= 0.128 * ramp(t, 0.45, 0.512) - 0.155 * ramp(t, 0.51, 0.64) + 0.135 * ramp(t, 0.64, 0.756)
     motion.x -= 0.47 * extend
-    motion.y += 0.61 * extend
+    // Keep the striking point on line until the hands start to turn over.
+    motion.y += 0.61 * extend - 0.37 * straightDrive * ramp(t, 0.45, 0.521) * (1 - ramp(t, 0.52, 0.616))
     motion.z += 0.59 * extend + 1.62 * rollOver
     elbows[0] += 2.395 * extend
     elbows[1] -= 1.135 * ramp(t, 0.45, 0.516) - 0.96 * leadOut
