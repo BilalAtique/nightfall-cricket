@@ -77,24 +77,34 @@ export function cameraFor(g, u, pos, signal, from, to, head, grip) {
       fov = 38
     }
   } else if (batting && prefs.camera === 'helmet' && u < 0.105) {
-    // Hold the horizon during the run-up. Pick up the drop in the last
-    // metres without rotating behind the striker as the ball passes.
-    const lean = smooth((u + 0.28) / 0.36)
-    const follow = smooth((u + 0.22) / 0.235)
-    const ball = g.d.at(Math.max(0, Math.min(g.time, g.d.contactTime)))
+    // Move the eye clear of the lead elbow as the delivery arrives.
+    // Look down for a yorker, leave more room in front on a bouncer.
+    const close = smooth((u + 0.18) / 0.15)
+    const c = g.d.contact
+    const rising = smooth((c.y - 0.64) / 0.71)
     head.getWorldPosition(from)
-    from.y += 0.072
-    from.z -= 0.126
-    const dx = ball.x - from.x,
-      dz = from.z - ball.z
-    const pitch = Math.min(1.18, Math.atan2(from.y - ball.y, Math.max(0.53, dz)))
-    const focus = lean * 0.56 + follow * 0.41
-    to.set(
-      from.x + (dx * focus) / Math.max(0.52, dz),
-      from.y - Math.tan(mix(0.073, pitch, focus)),
-      from.z - 1,
-    )
-    fov = 62 + follow * 10
+    from.x = mix(from.x, c.x + hand * 0.12, close * 0.59) + hand * 0.11 * close
+    from.y += 0.072 + 0.15 * close
+    from.z = mix(from.z - 0.126, c.z - 0.256 + rising * 0.67, close * 0.86)
+    const focus = smooth((u + 0.27) / 0.3) * 0.98
+    const ball = u < 0 ? g.d.at(Math.max(0, g.time)) : c
+    const dz = from.z - ball.z
+    const pitch = Math.min(1.46, Math.atan2(from.y - ball.y, Math.hypot(0.1, Math.max(0, dz - 0.085))))
+    const yaw = Math.atan2(ball.x - from.x, Math.max(0.92, dz))
+    let tilt = mix(0.073, pitch, focus)
+    let pan = yaw * focus
+    // Ease toward the ball's exit line. A nick or a miss should pass
+    // behind the batter without pulling the view around to the keeper.
+    if (u > 0 && r?.hit && !r.edge) {
+      const chase = smooth(u / 0.094)
+      const out = u < 0.068 ? r.at(0.068) : pos
+      const dx = out.x - from.x
+      const depth = from.z - out.z
+      tilt = mix(tilt, Math.atan2(from.y - out.y, Math.max(0.12, Math.hypot(dx, depth))), chase)
+      pan = mix(pan, Math.atan2(dx, Math.max(0.64, depth)), chase)
+    }
+    to.set(from.x + Math.sin(pan), from.y - Math.tan(tilt), from.z - Math.cos(pan))
+    fov = 62 + 17 * close
   } else if (batting && !endOn) {
     if (high) {
       from.set(0.38 * hand, 4.32, 20.2)

@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Scene, Triangle, Vector3 } from 'three'
+import { PerspectiveCamera, Scene, Triangle, Vector3 } from 'three'
 import { battingPose, battingStep } from '../src/batting.js'
+import { cameraFor } from '../src/cameras.js'
 import { createBatPath } from '../src/bat-path.js'
 import { createPlayer } from '../src/players.js'
 import { chooseShot, makeDelivery, resolveShot, stepOut } from '../src/sim.js'
@@ -60,6 +61,67 @@ test('a mistimed shot passes the ball, a leave lowers the blade and both join a 
     assert.equal(battingPose(g, recover + 0.53, player.root.scale, 0).z, 9.3)
   }
 })
+function battingView(player, g, u, angle) {
+  const time = g.d.contactTime + u
+  const ball = new Vector3().copy(u < 0 ? g.d.at(time) : g.r.at(u))
+  const state = {
+    ...g,
+    time,
+    angle,
+    replay: !!angle,
+    technique: !!angle,
+    batting: true,
+    prefs: { camera: 'helmet' },
+    r: u < 0 && !angle ? null : g.r,
+  }
+  sample(player, state, u)
+  const camera = new PerspectiveCamera(40, 16 / 9, 0.045, 290)
+  const target = new Vector3()
+  camera.fov = cameraFor(
+    state,
+    u,
+    ball,
+    false,
+    camera.position,
+    target,
+    player.root.getObjectByName('head'),
+    player.batTip.parent,
+  )
+  camera.lookAt(target)
+  camera.updateProjectionMatrix()
+  camera.updateMatrixWorld()
+  return { camera, ball }
+}
+
+test('Helmet keeps the approaching ball above the timing meter and follows the drive off the bat', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    player.root.scale.x = hand
+    for (const [seed, type, length, line, aim, timing] of [
+      [19, 'drive', 6.3, 0, 0, 0],
+      [413, 'cut', 2.5, 0, 1.36, 0.104],
+      [435, 'drive', 8.53, 0.18, 0.2304, -0.104],
+    ]) {
+      const d = makeDelivery({ seed, hand, style: 'pace', speed: 135, length, line: line * hand })
+      const shot = { type, aim: aim * hand, timing }
+      const r = resolveShot({ delivery: d, ...shot })
+      assert.ok(r.hit)
+      let last
+      for (let ms = -100; ms <= 104; ms += 2) {
+        const { camera, ball } = battingView(player, { d, shot, r }, ms / 1000)
+        if (last) assert.ok(last.angleTo(camera.quaternion) < 0.09, type + ' camera jumped at ' + ms)
+        last = camera.quaternion
+        if (ms > 0 && (r.edge || type === 'cut')) continue
+        const v = ball.project(camera)
+        assert.ok(
+          v.z < 1 && v.z > -1 && Math.abs(v.x) < 0.68 && Math.abs(v.y) < 0.72,
+          type + ' outside clear area at ' + ms + ' ms',
+        )
+      }
+    }
+  }
+})
+
 test('Bat cam traces the rendered toe and scrubs identically in both directions', () => {
   const scene = new Scene()
   const draw = createBatPath(scene)

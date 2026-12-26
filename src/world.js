@@ -545,8 +545,14 @@ export class World {
     ball.rotation.set((time - Math.max(0, u) * 0.44) * rev, 0.34 * d.direction, 0.45)
     const magnification = Math.tan((this.camera.fov * PI) / 360)
     const minimum = g.replay ? 0.178 : 0.244
-    ball.scale.setScalar(Math.max(1, pos.distanceTo(this.camera.position) * magnification * minimum))
+    const distance = pos.distanceTo(this.camera.position)
+    ball.scale.setScalar(Math.max(1, distance * magnification * minimum))
     this.halo.material.opacity = g.technique ? 0 : g.replay ? 0.16 : time < 0 ? 0.12 : 0.47
+    // Keep the flight guide at distance. At eye level its additive glow
+    // can wash out the seam and the face of the bat at contact.
+    const guide = helmet ? smooth((distance - 0.8) / 1.9) : 1
+    this.halo.material.opacity *= guide
+    trail.material.opacity = 0.32 + 0.68 * guide
     ballShadow.visible = ball.visible && pos.y < 7
     ballShadow.position.set(pos.x, 0.028, pos.z)
     const size = 0.16 + Math.min(pos.y, 3) * 0.08
@@ -561,8 +567,9 @@ export class World {
     ring.scale.setScalar(1 + 0.08 * Math.sin(clock * 7))
     trail.visible = (!replay || g.angle === 'aerial') && time > 0 && ball.visible && (!r || u < r.duration)
     if (trail.visible) {
+      const spacing = mix(0.0038, 0.007, smooth(u / 0.056))
       for (let i = 0; i < 14; i++) {
-        const p = at(Math.max(0, time - i * (u > 0 ? 0.007 : 0.0038)))
+        const p = at(Math.max(0, time - i * spacing))
         this.verts.set([p.x, p.y, p.z], i * 3)
       }
       trail.geometry.attributes.position.needsUpdate = true
