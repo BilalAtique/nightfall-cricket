@@ -804,6 +804,13 @@ test('releasing the top hand, taking a run and slowing down keep both cuffs atta
         }
         const grip = bat.worldToLocal(gloves[1].getWorldPosition(new Vector3()))
         assert.ok(Math.hypot(grip.x, grip.z) < 1e-6, motion + ' lost the handle')
+        if (motion === 'striker') {
+          for (let n = 0; n <= 16; n++) {
+            const point = bat.worldToLocal(forearms[0].localToWorld(new Vector3(0, n * 0.02, 0)))
+            const gap = Math.hypot(point.x, point.z, Math.max(0, Math.abs(point.y) - 0.139))
+            assert.ok(gap > 0.05, 'the free arm crossed the handle')
+          }
+        }
         for (const [j, glove] of gloves.entries()) {
           const wrist = forearms[j].localToWorld(new Vector3(0, 0.348, 0))
           assert.ok(wrist.distanceTo(glove.localToWorld(heels[j].clone())) < 1e-6, motion + ' lost a cuff')

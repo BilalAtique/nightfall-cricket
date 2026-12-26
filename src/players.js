@@ -1588,11 +1588,12 @@ function carryState({ bat, arms }) {
   }
 }
 
-function blendCarry(rig, blend, start, end) {
+function blendCarry(rig, blend, start, end, running) {
   const { bat, torso } = rig
   const palm = rig.arms[1][2]
   // Clear the chest before folding the elbow back for the first stride.
-  const release = (-start.offset / spacing) * Math.sin(PI * blend)
+  const held = -start.offset / spacing
+  const release = held * Math.sin(PI * blend)
   bat.position.z -= Math.max(0, bat.position.z + 0.604) * release
   palm.quaternion.copy(bat.quaternion).multiply(start.roll.slerp(end.roll, blend))
   palm.position
@@ -1604,6 +1605,11 @@ function blendCarry(rig, blend, start, end) {
     const wrist = i
       ? v().copy(heels[i]).applyQuaternion(hand.quaternion).add(hand.position)
       : start.wrist.lerp(end.wrist, blend)
+    if (!i && running) {
+      // Draw the free wrist back before the handle swings across the chest.
+      const withdraw = ramp(blend, 0, 0.105) * (1 - ramp(blend, 0.19, 0.58))
+      wrist.addScaledVector(v(0, 0.06, 0.145), held * withdraw)
+    }
     const turn = end.bend[i] - start.bend[i]
     const pole = v()
     elbowPole(
@@ -1671,7 +1677,7 @@ export function createPlayer(options = {}) {
         } else joint.quaternion.slerp(previous[i].quaternion, 1 - blend)
         joint.scale.lerp(previous[i].scale, 1 - blend)
       })
-      if (start) blendCarry(rig, blend, start, end)
+      if (start) blendCarry(rig, blend, start, end, action === 'run')
       return
     }
     cursor = 0
