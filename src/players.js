@@ -791,7 +791,12 @@ function batting(rig, t, opts) {
     elbows[0] += 2.07 * tip
     twist[0] += 0.12 * tip
   }
-  if (cut && square) {
+  if (cut) {
+    // Carry the hands in front of the turning chest. Keep the leading
+    // elbow outside the ribs until the blade flattens for contact.
+    const carry = ramp(y, 0.44, 0.82) * ramp(t, 0.195, 0.346) * (1 - ramp(t, 0.38, 0.45))
+    grip.z -= 0.115 * carry
+    elbows[0] -= 0.45 * carry
     // Fold the lower elbow under the grip until the toe has cleared it.
     const pose = ramp(t, 0.32, 0.43) * (1 - ramp(t, 0.47, 0.56)) * square
     elbows[0] += 0.86 * pose
@@ -805,7 +810,9 @@ function batting(rig, t, opts) {
     const offset = x - (0.5 + 0.63 * Math.max(0, y - 1))
     const clearance = 0.159 + 0.044 * ramp(y, 1, 1.23)
     const dodge = (offset >= 0 ? 1 : -1) * Math.max(0, clearance - Math.abs(offset))
-    grip.x -= dodge * late * ramp(t, 0.16, 0.201 + 0.03 * ramp(y, 1, 1.4)) * (1 - ramp(t, 0.28, 0.374))
+    const draw = late * ramp(t, 0.16, 0.201 + 0.03 * ramp(y, 1, 1.4)) * (1 - ramp(t, 0.28, 0.374))
+    grip.x -= dodge * draw
+    if (cut) elbows[0] -= 2.5 * Math.max(0, dodge) * draw
   }
   // Keep a rushed block close to the chest until the blade is upright.
   if (rising && block) grip.z += rising * 0.071 * ramp(t, 0.355, 0.408) * (1 - ramp(t, 0.408, 0.45))

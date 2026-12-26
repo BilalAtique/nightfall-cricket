@@ -349,25 +349,32 @@ test('the drive keeps the wrists behind the handle and sends the hitting point d
   }
 })
 
-test('the lead forearm clears the ribs when loading a drive outside off stump', () => {
+test('the lead forearm clears the ribs when loading drives and cuts outside off stump', () => {
   const player = createPlayer({ role: 'batter' })
   player.root.scale.setScalar(0.961)
   const arm = player.root.getObjectByName('forearm')
   const torso = player.root.getObjectByName('jersey & pelvis')
   const skin = arm.geometry.attributes.position
   const point = new Vector3()
-  for (const line of [0.42, 0.55, 0.7]) {
-    const d = makeDelivery({ seed: 19, hand: 1, speed: 140, style: 'pace', length: 5.5, line })
-    const shot = { type: 'drive', aim: 0, timing: 0 }
-    const g = { d, shot, r: resolveShot({ delivery: d, ...shot }) }
-    for (let ms = -100; ms <= -40; ms += 2) {
-      sample(player, g, ms / 1000)
-      player.root.updateMatrixWorld()
-      const toBody = torso.matrixWorld.clone().invert().multiply(arm.matrixWorld)
-      for (let i = 0; i < skin.count; i++) {
-        const { x, y, z } = point.fromBufferAttribute(skin, i).applyMatrix4(toBody)
-        // Inside the jersey's narrowest section between waist and sternum.
-        if (y > 0.12 && y < 0.37) assert.ok(Math.hypot(x / 0.165, z / 0.106) > 1, 'arm inside shirt at ' + ms)
+  for (const [type, length, aim] of [
+    ['drive', 5.5, 0],
+    ['cut', 2.6, 1.3],
+    ['cut', 1.25, 1.2],
+  ]) {
+    for (const line of [0.42, 0.55, 0.7]) {
+      const d = makeDelivery({ seed: 19, hand: 1, speed: 140, style: 'pace', length, line })
+      const shot = { type, aim, timing: 0 }
+      const g = { d, shot, r: resolveShot({ delivery: d, ...shot }) }
+      for (let ms = -100; ms <= -24; ms += 2) {
+        sample(player, g, ms / 1000)
+        player.root.updateMatrixWorld()
+        const toBody = torso.matrixWorld.clone().invert().multiply(arm.matrixWorld)
+        for (let i = 0; i < skin.count; i++) {
+          const { x, y, z } = point.fromBufferAttribute(skin, i).applyMatrix4(toBody)
+          // Inside the jersey's narrowest section between waist and sternum.
+          if (y > 0.12 && y < 0.37)
+            assert.ok(Math.hypot(x / 0.165, z / 0.106) > 1, type + ' arm inside shirt at ' + ms)
+        }
       }
     }
   }
