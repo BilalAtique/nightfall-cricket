@@ -213,37 +213,57 @@ function bladeDirection(pitch, bank) {
   return v(Math.sin(bank), -Math.cos(pitch) * Math.cos(bank), -Math.sin(pitch) * Math.cos(bank))
 }
 
-// A fixed toe in guard keeps the blade planted as the chest rises. The
-// trigger movement rocks onto the back shoe without changing the footmarks.
+// Boot marks and the fully raised guard are shared by walk-in, pickup,
+// the first frame of every stroke and the return to the crease.
+const frontBoot = { x: -0.04, z: -0.196, yaw: -1.248 }
+const backBoot = { x: -0.018, z: 0.186, yaw: -1.542 }
+const guardElbows = [2.94, -1.22]
+const pickup = {
+  x: -0.059,
+  y: 0.892,
+  z: -0.011,
+  yaw: -1.35,
+  lean: -0.428,
+  roll: -0.021,
+  look: -0.084,
+  tilt: -0.099,
+  headRoll: 0.022,
+  grip: new Vector3(0.402, 0.914, 0.127),
+  pitch: -1.244,
+  bank: 0.297,
+}
+
 function guardTargets(ready = 0, breath = 0) {
   const lift = smooth(ready)
   const torso = [
-    -0.027 + 0.002 * lift,
-    0.8 + 0.041 * lift + 0.006 * breath,
-    -0.053 + 0.062 * lift,
-    -1.37 + 0.02 * lift,
-    -0.385 - 0.01 * lift,
-    0.092 - 0.013 * lift,
-    -0.091 - 0.022 * lift,
-    -0.135 + 0.018 * lift - 0.014 * breath,
-    0.038,
+    mix(-0.1, pickup.x, lift),
+    mix(0.9, pickup.y, lift) + 0.006 * breath,
+    mix(-0.059, pickup.z, lift),
+    mix(-1.312, pickup.yaw, lift),
+    mix(-0.491, pickup.lean, lift),
+    mix(-0.096, pickup.roll, lift),
+    mix(-0.065, pickup.look, lift),
+    mix(-0.085, pickup.tilt, lift) - 0.014 * breath,
+    pickup.headRoll * lift,
   ]
-  const pitch = mix(-0.39, -1.192, lift)
-  const bank = mix(0.021, 0.273, lift)
-  const blade = bladeDirection(pitch, bank)
-  const grip = v(0.371, 0.012, 0.218).addScaledVector(blade, -0.73)
-  grip.lerp(v(0.432, 0.914, 0.114), lift)
-  return { torso, grip, blade }
+  // Plant the toe alongside the back boot. Lift the hands from that fixed
+  // position in a shallow arc around the pad as the bottom elbow folds.
+  const pitch = -0.319
+  const bank = 0.045
+  const grip = v(0.356, 0.012, 0.218).addScaledVector(bladeDirection(pitch, bank), -0.73)
+  grip.lerp(pickup.grip, lift)
+  grip.x += 0.022 * Math.sin(PI * lift)
+  const blade = bladeDirection(mix(pitch, pickup.pitch, lift), mix(bank, pickup.bank, lift))
+  const elbows = [mix(2.696, guardElbows[0], lift), mix(-1.977, guardElbows[1], lift)]
+  return { torso, grip, blade, elbows }
 }
 
-const guardElbows = [2.94, -1.22]
-
 function guard(rig, ready, breath) {
-  const { torso, grip, blade } = guardTargets(ready, breath)
+  const { torso, grip, blade, elbows } = guardTargets(ready, breath)
   body(rig, ...torso)
-  leg(rig, 0, -0.047, 0, -0.246, -0.83)
-  leg(rig, 1, 0.03, 0, 0.224, -1.46)
-  hold(rig, grip, blade, 0, guardElbows)
+  leg(rig, 0, frontBoot.x, 0, frontBoot.z, frontBoot.yaw)
+  leg(rig, 1, backBoot.x, 0, backBoot.z, backBoot.yaw)
+  hold(rig, grip, blade, 0, elbows)
 }
 
 // The direction from the hands to the toe is represented by two angles.
@@ -280,25 +300,32 @@ function batting(rig, t, opts) {
   const depth = backFoot ? -0.032 + 0.104 * high : sweep ? -0.153 : -0.204 + 0.201 * high
   body(
     rig,
-    mix(-0.025, shift * 0.83, transfer) + 0.016 * back + 0.034 * rise * ramp(x, 0.5, 0.85),
-    mix(0.841, 0.797 - 0.123 * low + 0.038 * high, transfer) +
+    mix(pickup.x, shift * 0.83, transfer) + 0.016 * back + 0.034 * rise * ramp(x, 0.5, 0.85),
+    mix(pickup.y, 0.797 - 0.123 * low + 0.038 * high, transfer) +
       0.038 * rise +
       0.023 * loaded +
       follow * (block ? 0.009 : 0.054 + 0.069 * low) -
       kneel * (0.205 - 0.098 * low + follow * 0.038),
-    mix(0.009, depth, transfer) - 0.031 * rise + (0.052 + 0.047 * back) * loaded,
-    -1.35 -
+    mix(pickup.z, depth, transfer) - 0.031 * rise + (0.052 + 0.047 * back) * loaded,
+    pickup.yaw -
       coil * loaded +
       hit * (backFoot ? 0.77 : sweep ? 0.823 : 0.439 + 0.18 * high) +
       follow * (turn - (block ? 0 : aim * 0.213)),
-    mix(-0.395, lean, hit) - 0.042 * loaded + follow * (block ? 0.035 : 0.313 - 0.19 * high) + 0.071 * kneel,
-    0.079 + (backFoot ? -0.119 : sweep ? -0.113 : 0.096) * hit - follow * (block ? 0.025 : 0.158),
-    -0.113 - Math.atan2(x - 0.32, 1.55) * hit + follow * (block ? 0.029 : 0.113 - aim * 0.74),
-    -0.117 -
+    mix(pickup.lean, lean, hit) -
+      0.042 * loaded +
+      follow * (block ? 0.035 : 0.313 - 0.19 * high) +
+      0.071 * kneel,
+    mix(pickup.roll, 0.079, hit) +
+      (backFoot ? -0.119 : sweep ? -0.113 : 0.096) * hit -
+      follow * (block ? 0.025 : 0.158),
+    mix(pickup.look, -0.113, hit) -
+      Math.atan2(x - 0.32, 1.55) * hit +
+      follow * (block ? 0.029 : 0.113 - aim * 0.74),
+    mix(pickup.tilt, -0.117, hit) -
       hit * (0.31 - high * 0.46) -
       0.27 * (1 - high) * hit * (1 - follow) +
       follow * (block ? -0.067 : 0.463 - high * 0.314 + (loft ? 0.224 : 0)),
-    0.038 * (1 - follow) + 0.072 * kneel,
+    mix(pickup.headRoll, 0.038, hit) * (1 - follow) + 0.072 * kneel,
   )
   // For short balls the wrists stay inside the line, leaving room to roll
   // the bat across the body. A yorker is met farther down the blade.
@@ -388,7 +415,7 @@ function batting(rig, t, opts) {
   // A forward block moves the hands toward the ball earlier and arrests
   // the swing close to the pad. An attacking shot keeps its longer arc.
   const grip = curve(t, [
-    [0, 0.432, 0.914, 0.114],
+    [0, pickup.grip.x, pickup.grip.y, pickup.grip.z],
     [0.16, 0.447, 1.004, 0.165],
     [0.166, 0.448, 1.008, 0.168],
     [0.259, 0.55 + shift * 0.19, (block ? 0.942 : 1.083) + 0.132 * high, block ? -0.028 : 0.167],
@@ -412,7 +439,7 @@ function batting(rig, t, opts) {
   const finishPitch = block ? pitch : cross ? 3.421 : 3.386
   const finishBank = block ? bank : sweep ? -1.031 : pull ? -0.927 : cut ? -0.431 : -0.521 + 0.275 * across
   const motion = curve(t, [
-    [0, -1.192, 0.273, 0],
+    [0, pickup.pitch, pickup.bank, 0],
     [0.16, -1.914, 0.221, -0.22],
     [0.166, -1.94, 0.22, -0.228],
     [0.251, block ? -1.417 : backFoot ? -2.174 : -2.537, 0.222 + 0.114 * back, -0.405],
@@ -488,28 +515,28 @@ function batting(rig, t, opts) {
   hold(rig, grip, direction, motion.z, elbows, reach, twist)
   const lead = backFoot ? ramp(t, 0.232, 0.408) : stride
   const frontX = backFoot
-    ? shift * 0.5 - (pull ? 0.149 : 0.037)
-    : shift - 0.114 - (block ? 0.074 * (1 - ramp(x, -0.097, 0.11)) : 0)
+    ? shift * 0.5 - (pull ? 0.196 : 0.084)
+    : shift - 0.161 - (block ? 0.074 * (1 - ramp(x, -0.097, 0.11)) : 0)
   const frontZ = backFoot
     ? pull
-      ? 0.074
-      : 0.046
-    : -0.291 + 0.124 * high + (block ? 0.048 * (1 - ramp(x, -0.097, 0.11)) : 0)
+      ? -0.172
+      : -0.2
+    : -0.537 + 0.124 * high + (block ? 0.048 * (1 - ramp(x, -0.097, 0.11)) : 0)
   leg(
     rig,
     0,
-    -0.047 + frontX * lead - 0.137 * kneel,
+    mix(frontBoot.x, frontX, lead) - 0.137 * kneel,
     (backFoot ? 0.034 : 0.079) * Math.sin(PI * lead),
-    -0.246 + frontZ * lead - 0.061 * kneel,
-    -0.83 + lead * (cut ? 0.23 : 0.648) + 0.104 * kneel,
+    mix(frontBoot.z, frontZ, lead) - 0.061 * kneel,
+    mix(frontBoot.yaw, cut ? -0.6 : -0.182, lead) + 0.104 * kneel,
   )
   leg(
     rig,
     1,
-    0.03 + shift * (backFoot ? back : 0.28 * stride) + (cut ? 0.057 * back : 0),
+    mix(backBoot.x, 0.03, back) + shift * (backFoot ? back : 0.28 * stride) + (cut ? 0.057 * back : 0),
     0.066 * Math.sin(PI * back) - 0.021 * kneel,
-    0.224 + 0.133 * back + 0.031 * kneel,
-    -1.46 + 0.272 * hit + (block ? 0.084 : 0.551) * follow + (1.012 - 0.45 * follow) * kneel,
+    mix(backBoot.z, 0.357, back) + 0.031 * kneel,
+    mix(backBoot.yaw, -1.188, hit) + (block ? 0.084 : 0.551) * follow + (1.012 - 0.45 * follow) * kneel,
     -0.146 * hit - (block ? 0.062 : 0.343) * follow - (0.994 - 0.328 * follow) * kneel,
   )
 
@@ -595,11 +622,12 @@ function advance(rig, t, opts, retreat, recover = false) {
     const anchor = i ? 0.736 : 0.546
     const step = first * anchor + second * (1 - anchor)
     const lift = Math.sin(PI * first) + Math.sin(PI * second)
+    const boot = i ? backBoot : frontBoot
     const target = [
-      i ? 0.03 + 0.044 * lift : -0.047 - 0.024 * lift,
+      boot.x + (i ? 0.044 : -0.024) * lift,
       (i ? 0.106 : 0.087) * lift,
-      i ? 0.224 : -0.246,
-      i ? -1.46 + 0.19 * lift : -0.83 + 0.34 * lift,
+      boot.z,
+      boot.yaw + (i ? 0.19 : 0.34) * lift,
       -0.21 * lift,
     ]
     if (shot) {
@@ -642,7 +670,8 @@ function advance(rig, t, opts, retreat, recover = false) {
       shot.elbows[1] -= 0.36 * arc
     }
   }
-  hold(rig, grip, blade, shot ? shot.angle * (1 - release) : 0, shot?.elbows ?? guardElbows, 0, shot?.twist)
+  const elbows = shot?.elbows ?? guardElbows.map((angle, i) => mix(angle, stance.elbows[i], settled))
+  hold(rig, grip, blade, shot ? shot.angle * (1 - release) : 0, elbows, 0, shot?.twist)
 }
 
 // Local metres from the final guard, over 3.2 seconds. The caller applies
@@ -663,12 +692,12 @@ const walkSteps = [
     [0, 0, -0.797, 2.65, 0.06],
     [0.035, 0.17, -0.795, 1.57, 0.06],
     [0.315, 0.45, -0.55, 0.47, -0.49],
-    [0.595, 0.73, -0.047, -0.246, -0.83],
+    [0.595, 0.73, frontBoot.x, frontBoot.z, frontBoot.yaw],
   ],
   [
     [0, 0, -0.597, 2.218, -0.06],
     [0.175, 0.31, -0.568, 1.04, -0.17],
-    [0.455, 0.59, 0.03, 0.224, -1.46],
+    [0.455, 0.59, backBoot.x, backBoot.z, backBoot.yaw],
   ],
 ]
 

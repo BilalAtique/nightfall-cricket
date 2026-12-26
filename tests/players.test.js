@@ -467,3 +467,48 @@ test('the wrists and blade stay continuous through impact and recovery', () => {
     }
   }
 })
+
+test('the guard keeps both feet under the shoulders and the blade outside the rear pad', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    player.root.scale.set(hand * 1.03, 1.03, 1.03)
+    const parts = (name) => player.root.children.filter((node) => node.name === name)
+    const boots = parts('shoe')
+    const knees = parts('shin')
+    const hips = parts('thigh')
+    const bat = player.batTip.parent
+    const rear = knees[1].geometry.attributes.position
+    const point = new Vector3()
+    for (let n = 0; n <= 40; n++) {
+      const ready = n / 40
+      player.pose('stance', n / 12, { ready })
+      player.root.updateMatrixWorld(true)
+      const padToBat = bat.matrixWorld.clone().invert().multiply(knees[1].matrixWorld)
+      // The willow extends 54 mm to either side of the handle, 17 mm
+      // toward the ball and 45 mm toward the spine. Check actual pad vertices.
+      let clearance = Infinity
+      for (let i = 0; i < rear.count; i++) {
+        point.fromBufferAttribute(rear, i).applyMatrix4(padToBat)
+        if (point.y < -0.736 || point.y > -0.148) continue
+        clearance = Math.min(
+          clearance,
+          Math.hypot(Math.max(0, Math.abs(point.x) - 0.054), Math.max(0, -0.017 - point.z, point.z - 0.045)),
+        )
+      }
+      assert.ok(clearance > 0.005, 'blade overlapped rear pad at lift ' + ready)
+      if (n === 0) {
+        assert.ok(boots[0].position.distanceTo(boots[1].position) < 0.42)
+        knees.forEach(({ position }, i) => {
+          const thigh = hips[i].position.clone().sub(position)
+          const shin = boots[i].position.clone().sub(position)
+          const angle = (thigh.angleTo(shin) * 180) / Math.PI
+          assert.ok(angle > 128 && angle < 160, 'knee too crouched or locked in guard')
+        })
+        const toe = player.batTip.getWorldPosition(new Vector3())
+        const ankle = boots[1].getWorldPosition(new Vector3())
+        assert.ok(toe.z > ankle.z && toe.z < ankle.z + 0.08)
+        assert.ok((toe.x - ankle.x) * hand > 0.25)
+      }
+    }
+  }
+})
