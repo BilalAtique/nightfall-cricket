@@ -317,16 +317,19 @@ function batting(rig, t, opts) {
     cross = cut || pull || sweep,
     block = type === 'defend'
   const cleanDrive = !cross && opts.deflection != null
-  const x = clamp(contact?.x ?? 0.32, -0.56, opts.edgeSide || cleanDrive ? 1.416 : 1.28)
+  const cleanCut = cut && opts.deflection != null
+  const x = clamp(contact?.x ?? 0.32, -0.56, opts.edgeSide || cleanDrive || cleanCut ? 1.416 : 1.28)
   const radius = 0.036 / rig.root.scale.z
   const y = clamp(contact?.y ?? 0.45, radius, 2.06)
   const z = clamp(contact?.z ?? -0.65, -0.95, -0.33)
   const high = ramp(y, 0.46, 1.26)
   const low = 1 - ramp(y, 0.06, 0.42)
   // On the widest lines move the hips with the hands. Reserve the extra
-  // reach for a clean drive or block, preserving the path of a miss.
+  // reach for clean hits, preserving the path of a miss.
   const chase = cleanDrive ? ramp(x, 0.96, 1.34) : 0
-  const shift = 0.14 * chase + clamp((x - 0.32) * 0.7, -0.32, 0.3 + 0.071 * high)
+  const highCut = cleanCut ? ramp(y, 1.28, 1.6) : 0
+  const stretch = cleanCut ? ramp(y, 1.15, 1.6) * ramp(x, 1.01, 1.23) : 0
+  const shift = 0.24 * stretch + 0.14 * chase + clamp((x - 0.32) * 0.7, -0.32, 0.3 + 0.071 * high)
   // As the shoulders coil, counterbalance with the hips and the lead
   // shoulder. The eyes stay over the same line until the stride begins.
   const loaded = Math.sin(PI * ramp(t, 0, 0.415))
@@ -342,8 +345,8 @@ function batting(rig, t, opts) {
   const wideDrive = type === 'drive' ? ramp(x, 0.44, 0.89) * (1 - ramp(y, 0.78, 1.24)) : 0
   const coil = 0.189 + 0.096 * back
   // Open the chest on a pull. Reach farther forward on a cut, then
-  // blend back into the high-ball action above shoulder height.
-  const square = cut || pull ? ramp(y, 0.44, 0.82) * (1 - ramp(y, 1.47, 1.85)) : 0
+  // keep that extension when steering a high cut over point.
+  const square = cut || pull ? ramp(y, 0.44, 0.82) * (1 - (1 - highCut) * ramp(y, 1.47, 1.85)) : 0
   const rotate = square * hit * (1 - follow)
   const brace = cleanDrive ? ramp(y, 0.94, 1.34) * hit * (1 - follow) : 0
   const rise = ramp(y, 1.651, 1.904) * hit * (1 - follow)
@@ -477,13 +480,19 @@ function batting(rig, t, opts) {
   const plane = sweep ? fine * ramp(y, 0.21, 0.42) * (1 - ramp(x, 0.84, 1.09)) : square
   let squareFace
   if (plane) {
+    // On a high cut lift the toe above the hands. Open the face farther
+    // for a late cut so the ball can leave behind square.
     const angle = cut
-      ? 0.22 + 0.38 * ramp(exit, 1.32, 1.96) * (1 - ramp(y, 1.34, 1.51))
+      ? 0.22 + 0.16 * highCut + (0.38 + 0.115 * highCut) * ramp(exit, 1.32, 1.96)
       : sweep
         ? -0.84
         : clamp(opts.deflection ?? aim * 0.51, -0.89, -0.55)
-    const lift = cut ? -0.21 : loft ? 0.12 : -0.05
-    const slope = clamp((1.22 - y) * 0.58 + 0.084 + (cut ? 0.3 : 0), -0.23, 0.94)
+    const lift = cut ? -0.21 + 0.24 * highCut : loft ? 0.12 : -0.05
+    const slope = clamp(
+      (1.22 - y) * 0.58 + 0.084 + (cut ? 0.3 : 0) - highCut * 0.94 * ramp(y, 1.42, 1.98),
+      -0.23 - 0.65 * highCut,
+      0.94,
+    )
     const sn = Math.sin(angle),
       cs = Math.cos(angle)
     const side = Math.cos(slope),
@@ -496,6 +505,8 @@ function batting(rig, t, opts) {
     if (!sweep)
       spot = mix(spot, cut ? 0.325 + 0.12 * ramp(x, 0.42, 1.07) : 0.435 + 0.09 * ramp(x, 0.4, 1), square)
   }
+  // A wide cut needs the toe. Guide a fine cut closer to the splice.
+  if (cleanCut) spot += 0.135 * stretch - 0.12 * highCut * ramp(exit, 1.56, 2.05)
   if (opts.edgeSide) {
     // Reach around an inside edge, keep a high nick out in front and
     // stand the blade up for a yorker so the entire bevel clears the turf.
@@ -795,11 +806,17 @@ function batting(rig, t, opts) {
     // Carry the hands in front of the turning chest. Keep the leading
     // elbow outside the ribs until the blade flattens for contact.
     const carry = ramp(y, 0.44, 0.82) * ramp(t, 0.195, 0.346) * (1 - ramp(t, 0.38, 0.45))
-    grip.z -= 0.115 * carry
-    elbows[0] -= 0.45 * carry
+    grip.z -= (0.115 + 0.21 * stretch) * carry
+    elbows[0] -= (0.45 + 0.48 * stretch) * carry
+    // Carry the blade across at shoulder height as the wrists roll over.
+    if (highCut && t > 0.45) {
+      const flat = highCut * ramp(t, 0.45, 0.493) * (1 - ramp(t, 0.493, 0.549))
+      motion.y += (1.35 - motion.y) * flat
+    }
     // Fold the lower elbow under the grip until the toe has cleared it.
     const pose = ramp(t, 0.32, 0.43) * (1 - ramp(t, 0.47, 0.56)) * square
-    elbows[0] += 0.86 * pose
+    elbows[0] += (0.86 + 1.05 * highCut) * pose
+    twist[0] += 0.28 * highCut * pose
     elbows[1] -= 1.89 * pose
   }
   if (opts.missed && backFoot && opts.timing > 0.103) {

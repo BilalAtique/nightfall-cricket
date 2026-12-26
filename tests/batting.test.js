@@ -781,6 +781,27 @@ test('the ball leaves the striking face on cuts, pulls and sweeps', () => {
   }
 })
 
+test('a climbing cut stays on the face and clears the rebound on either side of point', () => {
+  for (const seed of [613, 1716, 2813, 9718, 17457, 97662]) {
+    const hand = seed % 2 ? 1 : -1
+    const scale = [0.961, 1, 1.039][seed % 3]
+    const player = createPlayer({ role: 'batter', hand, detail: 'high' })
+    player.root.scale.set(hand * scale, scale, scale)
+    const bat = player.batTip.parent
+    const d = makeDelivery({ seed, hand, style: seed % 5 === 2 ? 'slower' : 'pace' })
+    const shot = chooseShot({ delivery: d, seed })
+    const r = resolveShot({ delivery: d, ...shot })
+    assert.ok(r.hit && !r.edge && shot.type === 'cut' && d.contact.y > 1.3 * scale)
+    for (const ms of [-5, -2, -1, 0, 0.1, 0.5, 1, 2, 4, 6, 10, 16, 25, 35]) {
+      const u = ms / 1000
+      sample(player, { d, shot, r }, u)
+      const ball = bat.worldToLocal(new Vector3().copy(ms < 0 ? d.at(d.contactTime + u) : r.at(u)))
+      const gap = ballClearance(bat, ball, scale)
+      assert.ok(ms ? gap > 0 : Math.abs(gap) < 0.00001, 'cut ' + seed + ' at ' + ms + ' ms, clearance ' + gap)
+    }
+  }
+})
+
 test('late cuts, checked pulls and fine sweeps let the ball travel behind square', () => {
   for (const hand of [1, -1]) {
     const player = createPlayer({ role: 'batter', hand })
