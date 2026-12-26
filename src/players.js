@@ -605,29 +605,36 @@ function batting(rig, t, opts) {
   const direction = bladeDirection(motion.x, motion.y)
   hold(rig, grip, direction, motion.z, elbows, reach, twist, !cross)
   const lead = backFoot ? ramp(t, 0.232, 0.408) : stride
+  // Open the stride across the leg-side line. A straight step into a
+  // wide ball leaves the knee and shin directly in the bat's path.
+  const legSide = !cross && !backFoot ? 1 - ramp(x, -0.39, -0.035) : 0
   const frontX = backFoot
     ? shift * 0.5 - (pull ? 0.196 : 0.084)
-    : shift - 0.161 - (block ? 0.074 * (1 - ramp(x, -0.097, 0.11)) : 0)
+    : shift - 0.161 - 0.255 * legSide - (block ? 0.074 * (1 - ramp(x, -0.097, 0.11)) : 0)
   const frontZ = backFoot
     ? pull
       ? -0.172
       : -0.2
-    : -0.537 + 0.124 * high + (block ? 0.048 * (1 - ramp(x, -0.097, 0.11)) : 0)
+    : -0.537 + 0.17 * legSide + 0.124 * high + (block ? 0.048 * (1 - ramp(x, -0.097, 0.11)) : 0)
   leg(
     rig,
     0,
     mix(frontBoot.x, frontX, lead) - 0.137 * kneel,
     (backFoot ? 0.034 : 0.079) * Math.sin(PI * lead),
     mix(frontBoot.z, frontZ, lead) - 0.061 * kneel,
-    mix(frontBoot.yaw, cut ? -0.6 : -0.182, lead) + 0.104 * kneel,
+    mix(frontBoot.yaw, cut ? -0.6 : -0.182 + 0.62 * legSide, lead) + 0.104 * kneel,
   )
+  // Delay the rear knee turning in until the blade is past the pad.
   leg(
     rig,
     1,
     mix(backBoot.x, 0.03, back) + shift * (backFoot ? back : 0.28 * stride) + (cut ? 0.057 * back : 0),
     0.066 * Math.sin(PI * back) - 0.021 * kneel,
     mix(backBoot.z, 0.357, back) + 0.031 * kneel,
-    mix(backBoot.yaw, -1.188, hit) + (block ? 0.084 : 0.551) * follow + (1.012 - 0.45 * follow) * kneel,
+    mix(backBoot.yaw, -1.188, hit) -
+      0.22 * legSide * hit * (1 - follow) +
+      (block ? 0.084 : 0.551) * follow +
+      (1.012 - 0.45 * follow) * kneel,
     -0.146 * hit - (block ? 0.062 : 0.343) * follow - (0.994 - 0.328 * follow) * kneel,
   )
 

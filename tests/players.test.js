@@ -214,11 +214,18 @@ test('bat edges clear both shin pads on troublesome leg-side and low deliveries'
   const batter = createPlayer({ role: 'batter' })
   const pads = batter.root.children.filter((m) => m.name === 'shin')
   const bat = batter.batTip.parent
-  for (const seed of [39, 166, 399]) {
-    const d = makeDelivery({ seed })
+  for (const options of [
+    { seed: 39 },
+    { seed: 166 },
+    { seed: 399 },
+    { seed: 19, style: 'pace', line: -0.64, length: 5.5 },
+    { seed: 21, style: 'pace', line: -0.64, length: 8.55 },
+  ]) {
+    const { seed } = options
+    const d = makeDelivery(options)
     const contact = { x: d.contact.x + 0.32, y: d.contact.y, z: -0.65 }
     for (const type of [d.suggestedType, 'defend']) {
-      for (const t of [0.405, 0.41, 0.415, 0.42, 0.465, 0.47]) {
+      for (const t of [0.405, 0.41, 0.415, 0.42, 0.45, 0.465, 0.47]) {
         batter.pose('shot', t, { contact, type, aim: ((seed % 7) - 3) * 0.52, loft: !!(seed % 2) })
         batter.root.updateMatrixWorld()
         for (const pad of pads) {
