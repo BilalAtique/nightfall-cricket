@@ -1,5 +1,9 @@
 # Nightfall Cricket 1.3
 
+[Download Android APK](https://github.com/BilalAtique/nightfall-cricket/releases/download/v1.3.0/Nightfall-Cricket.apk) · [Gameplay video](https://github.com/BilalAtique/nightfall-cricket/releases/download/v1.3.0/Nightfall-Gameplay-1.3.mp4) · [Offline desktop game](https://github.com/BilalAtique/nightfall-cricket/releases/download/v1.3.0/Nightfall-Cricket.html)
+
+![Nightfall Cricket cover art](assets/nightfall.webp)
+
 An original offline 3D cricket game for Android, with a standalone desktop edition. Six fictional teams play at Crescent Oval, Willow Park and Harbour End. Each venue has daylight and floodlit conditions. No accounts, ads, network permissions or downloads after installation.
 
 ## Play
@@ -8,7 +12,7 @@ Install **Nightfall-Cricket.apk** on Android and hold the phone sideways. The AP
 
 If version 1.0, 1.1 or 1.2 is already installed from the same build machine, install 1.3 over it to keep the local save. Uninstalling erases saved games and records. Highlights saved in 1.1 keep the original shot physics. Version 1.0 did not save highlights.
 
-On desktop, open the standalone **index.html** in Chrome. Art, fonts, sound and code are embedded. Local file saves depend on browser storage permissions. The Android and desktop editions keep separate records.
+On desktop, download **Nightfall-Cricket.html** from the release and open it in Chrome. Local builds use **dist/index.html**. Art, fonts, sound and code are embedded. Local file saves depend on browser storage permissions. The Android and desktop editions keep separate records.
 
 ### Choose a game
 
