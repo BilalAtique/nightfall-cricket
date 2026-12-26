@@ -309,9 +309,13 @@ function batting(rig, t, opts) {
   const { type: requested = 'drive', loft = false, contact, hurry = 0 } = opts
   // A rising ball forces the sweeping player to stay up and roll the wrists.
   const type = requested === 'sweep' && contact?.y > 1.084 ? 'pull' : requested
+  // Auto selects a stroke from the delivery, independently of the aim.
+  // Use the cut's open shoulders to steer a short ball towards point.
+  const exit = opts.exitAngle ?? 0
+  const steer = type === 'pull' && exit > 0.35
   const aim = clamp(opts.aim || 0, -2.75, 2.75)
-  const cut = type === 'cut',
-    pull = type === 'pull',
+  const cut = type === 'cut' || steer,
+    pull = type === 'pull' && !steer,
     sweep = type === 'sweep'
   const backFoot = cut || pull || (contact?.y ?? 0) >= 1.24,
     cross = cut || pull || sweep,
@@ -328,8 +332,11 @@ function batting(rig, t, opts) {
   // reach for clean hits, preserving the path of a miss.
   const chase = cleanDrive ? ramp(x, 0.96, 1.34) : 0
   const highCut = cleanCut ? ramp(y, 1.28, 1.6) : 0
-  const stretch = cleanCut ? ramp(y, 1.15, 1.6) * ramp(x, 1.01, 1.23) : 0
-  const shift = 0.24 * stretch + 0.14 * chase + clamp((x - 0.32) * 0.7, -0.32, 0.3 + 0.071 * high)
+  const stretch = cleanCut ? ramp(x, 0.94, 1.23) : 0
+  const legPull = type === 'pull' && opts.deflection != null ? 1 - ramp(x, -0.48, -0.16) : 0
+  const reverse = cut || sweep ? ramp(cut ? -exit : exit, 0, cut ? 0.98 : 0.74) : 0
+  const shift =
+    -0.155 * legPull + 0.24 * stretch + 0.14 * chase + clamp((x - 0.32) * 0.7, -0.32, 0.3 + 0.071 * high)
   // As the shoulders coil, counterbalance with the hips and the lead
   // shoulder. The eyes stay over the same line until the stride begins.
   const loaded = Math.sin(PI * ramp(t, 0, 0.415))
@@ -348,7 +355,7 @@ function batting(rig, t, opts) {
   // keep that extension when steering a high cut over point.
   const square = cut || pull ? ramp(y, 0.44, 0.82) * (1 - (1 - highCut) * ramp(y, 1.47, 1.85)) : 0
   const rotate = square * hit * (1 - follow)
-  const brace = cleanDrive ? ramp(y, 0.94, 1.34) * hit * (1 - follow) : 0
+  const brace = (cleanDrive ? ramp(y, 0.94, 1.34) : legPull) * hit * (1 - follow)
   const rise = ramp(y, 1.651, 1.904) * hit * (1 - follow)
   const lean = -0.462 - 0.144 * low + 0.388 * high
   const depth = backFoot ? -0.032 + 0.104 * high : sweep ? -0.153 : -0.204 + 0.201 * high
@@ -369,7 +376,7 @@ function batting(rig, t, opts) {
       0.031 * rise -
       0.16 * brace * ramp(t, 0.314, 0.446) -
       0.066 * kneel * (1 - ramp(x, -0.22, 0.08)) -
-      (cut ? 0.255 : 0.042) * rotate +
+      (cut ? 0.255 - 0.117 * reverse - 0.39 * legPull : 0.042) * rotate +
       (0.006 + 0.047 * back) * loaded,
     pickup.yaw -
       0.12 * wideDrive * ramp(t, 0.16, 0.29) * (1 - ramp(t, 0.35, 0.44)) -
@@ -380,7 +387,7 @@ function batting(rig, t, opts) {
     mix(pickup.lean, lean, hit) -
       0.026 * loaded -
       0.145 * brace -
-      (cut ? 0.32 : 0.04) * rotate +
+      (cut ? 0.32 - 0.12 * reverse - 0.53 * legPull : 0.04) * rotate +
       follow * (block ? 0.035 : 0.313 - 0.19 * high) +
       0.071 * kneel,
     mix(pickup.roll, 0.079, hit) +
@@ -475,18 +482,21 @@ function batting(rig, t, opts) {
   // the toe back toward point, the pull takes it out in front.
   // A fine sweep needs the bat turned toward leg with the wrists.
   // Blend out near the turf to retain the grounded toe.
-  const exit = opts.exitAngle ?? 0
   const fine = sweep ? ramp(Math.max(-aim, -exit), 1.35, 1.63) : 0
   const plane = sweep ? fine * ramp(y, 0.21, 0.42) * (1 - ramp(x, 0.84, 1.09)) : square
   let squareFace
   if (plane) {
     // On a high cut lift the toe above the hands. Open the face farther
     // for a late cut so the ball can leave behind square.
-    const angle = cut
+    let angle = cut
       ? 0.22 + 0.16 * highCut + (0.38 + 0.115 * highCut) * ramp(exit, 1.32, 1.96)
       : sweep
         ? -0.84
         : clamp(opts.deflection ?? aim * 0.51, -0.89, -0.55)
+    if (cut) angle = mix(angle, -0.32 - 0.38 * ramp(-exit, 1.36, 2), reverse)
+    // A late glance can run well behind square, especially on a loft.
+    // Leave room for the rebound to pass the edge of the face.
+    if (cleanCut) angle = Math.sign(angle) * Math.max(Math.abs(angle), Math.min(0.98, Math.abs(exit) - 1.405))
     const lift = cut ? -0.21 + 0.24 * highCut : loft ? 0.12 : -0.05
     const slope = clamp(
       (1.22 - y) * 0.58 + 0.084 + (cut ? 0.3 : 0) - highCut * 0.94 * ramp(y, 1.42, 1.98),
@@ -506,7 +516,20 @@ function batting(rig, t, opts) {
       spot = mix(spot, cut ? 0.325 + 0.12 * ramp(x, 0.42, 1.07) : 0.435 + 0.09 * ramp(x, 0.4, 1), square)
   }
   // A wide cut needs the toe. Guide a fine cut closer to the splice.
-  if (cleanCut) spot += 0.135 * stretch - 0.12 * highCut * ramp(exit, 1.56, 2.05)
+  if (cleanCut) spot += 0.106 * stretch - 0.12 * highCut * ramp(exit, 1.56, 2.05)
+  if (pull) spot = mix(spot, 0.304, legPull)
+  if (cut) spot -= 0.048 * reverse * (1 - ramp(x, 0.75, 1))
+  // Reach around the leg pad to guide the ball back towards off. Tilt
+  // the shaft in the rebound plane, keeping the gloves above a low ball.
+  const guide = sweep ? reverse : steer ? legPull : 0
+  const guideAngle = 0.42 + 0.36 * ramp(exit, 1.36, 2)
+  if (guide) {
+    const side = clamp(0.97 * (x - 0.278), -0.71, 0.74)
+    const drop = cut ? 1.4 - y : Math.max(0.18, 1.5 - y)
+    const axis = v(side, -drop, side * Math.tan(guideAngle)).normalize()
+    strike.lerp(axis, guide).normalize()
+    spot = mix(spot, 0.31 + 0.32 * (1 - ramp(y, 0.08, 0.81)), guide)
+  }
   if (opts.edgeSide) {
     // Reach around an inside edge, keep a high nick out in front and
     // stand the blade up for a yorker so the entire bevel clears the turf.
@@ -548,13 +571,15 @@ function batting(rig, t, opts) {
     face = mix(face, clamp(squareRoll, -2.48, 2.48), Math.max(1 - ramp(x, -0.52, -0.15), ramp(y, 0.8, 1.25)))
   // On a skidding ball the shaft is already steep. Turn just the face.
   face += opts.exitAngle != null ? 0.43 * fine * (1 - plane) : 0.22 * fine * (1 - ramp(y, 0.055, 0.115))
-  if (rising) {
+  if (rising || guide) {
     // Project the intended rebound normal onto the plane perpendicular
     // to the handle. The bat and both gloves roll as one unit.
-    const normal = v(Math.sin(opts.deflection), loft ? 0.14 : -0.08, -Math.cos(opts.deflection))
+    const normal = guide
+      ? v(Math.sin(guideAngle), 0, -Math.cos(guideAngle))
+      : v(Math.sin(opts.deflection), loft ? 0.14 : -0.08, -Math.cos(opts.deflection))
     const edge = v(1, 0, 0).addScaledVector(strike, -strike.x).normalize()
     const front = v().crossVectors(edge, strike)
-    face = mix(face, Math.atan2(-edge.dot(normal), front.dot(normal)), rising)
+    face = mix(face, Math.atan2(-edge.dot(normal), front.dot(normal)), rising || guide)
   }
   const normal = bladeNormal(strike, face)
   const acrossBlade = v().crossVectors(strike, normal)
@@ -819,6 +844,13 @@ function batting(rig, t, opts) {
     twist[0] += 0.28 * highCut * pose
     elbows[1] -= 1.89 * pose
   }
+  if (legPull) {
+    // Clear the helmet on pickup, then tuck the elbow as the bat comes across.
+    grip.z -= 0.17 * legPull * ramp(t, 0.235, 0.37) * (1 - ramp(t, 0.38, 0.428))
+    const tuck = legPull * ramp(t, 0.32, 0.425) * (1 - ramp(t, 0.47, 0.61))
+    elbows[0] += (cut ? -2.25 : 1.06) * tuck
+    twist[0] += 0.77 * tuck
+  }
   if (opts.missed && backFoot && opts.timing > 0.103) {
     // A very late swing can leave the handle in the path of a bouncer.
     // Estimate the line of the raised shaft at ball height and draw both
@@ -846,7 +878,12 @@ function batting(rig, t, opts) {
     const weight = (1 - ramp(depth, 0.055, 0.15)) * (1 - ramp(Math.abs(t - 0.45), 0.025, 0.08))
     grip.addScaledVector(side, -give * weight)
   }
-  hold(rig, grip, direction, motion.z, elbows, reach, twist, !cross || sweep, nick ? 0.084 : 0.054)
+  // Allow the torso to follow a wide stride and the shoulder turn.
+  // Keep the same arm length limit for every stroke.
+  const lateCut = cleanCut ? 0.115 * ramp(Math.abs(exit), 2.08, 2.42) : 0
+  const shoulderReach = Math.max(0.044 * highCut, 0.06 * reverse, steer ? 0.071 : 0, lateCut)
+  const leanLimit = nick ? 0.084 : 0.054 + 0.056 * legPull + 0.116 * stretch + shoulderReach
+  hold(rig, grip, direction, motion.z, elbows, reach, twist, !cross || sweep, leanLimit)
   const lead = backFoot ? ramp(t, 0.232, 0.408) : stride
   // Open the stride across the leg-side line. A straight step into a
   // wide ball leaves the knee and shin directly in the bat's path.

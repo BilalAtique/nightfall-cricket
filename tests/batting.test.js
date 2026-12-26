@@ -781,6 +781,58 @@ test('the ball leaves the striking face on cuts, pulls and sweeps', () => {
   }
 })
 
+test('Auto reaches the widest lines and clears the ball when aimed across the stroke', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    player.root.scale.x = hand
+    const bat = player.batTip.parent
+    for (const [seed, style, type] of [
+      [860034548, 'swing', 'pull'],
+      [644083350, 'pace', 'cut'],
+      [1, 'spin', 'sweep'],
+    ]) {
+      const d = makeDelivery({ seed, hand, style })
+      assert.equal(d.suggestedType, type)
+      for (const aim of [-2, -1.25, -0.65, 0, 0.65, 1.25, 2]) {
+        const shot = { type: d.suggestedType, aim: aim * hand, timing: 0, loft: false }
+        const r = resolveShot({ delivery: d, ...shot })
+        assert.ok(r.hit && !r.edge)
+        for (const ms of [0, -5, -2, -1, 0.1, 1, 2, 5, 10, 16, 24]) {
+          const u = ms / 1000
+          sample(player, { d, shot, r }, u)
+          const ball = bat.worldToLocal(new Vector3().copy(ms < 0 ? d.at(d.contactTime + u) : r.at(u)))
+          const gap = ballClearance(bat, ball, 1)
+          assert.ok(
+            ms ? gap > 0 : Math.abs(gap) < 0.00001,
+            `${type} hand ${hand} aim ${aim} at ${ms} ms, clearance ${gap}`,
+          )
+        }
+      }
+    }
+  }
+})
+
+test('the lead forearm stays outside the helmet when guiding a leg-side bouncer to point', () => {
+  const player = createPlayer({ role: 'batter' })
+  const arm = player.root.getObjectByName('forearm')
+  const head = player.root.getObjectByName('head')
+  const d = makeDelivery({ seed: 860034548, style: 'swing', hand: 1 })
+  const shot = { type: d.suggestedType, aim: 2, timing: 0 }
+  const r = resolveShot({ delivery: d, ...shot })
+  assert.ok(r.hit && !r.edge && shot.type === 'pull')
+  const vertex = new Vector3()
+  for (let ms = -25; ms <= 20; ms++) {
+    sample(player, { d, shot, r }, ms / 1000)
+    const center = head.getWorldPosition(new Vector3())
+    arm.updateWorldMatrix(true, false)
+    const positions = arm.geometry.attributes.position
+    for (let i = 0; i < positions.count; i++) {
+      vertex.fromBufferAttribute(positions, i).applyMatrix4(arm.matrixWorld)
+      assert.ok(vertex.distanceTo(center) > 0.14, 'forearm inside helmet at ' + ms + ' ms')
+    }
+  }
+})
+
 test('a climbing cut stays on the face and clears the rebound on either side of point', () => {
   for (const seed of [613, 1716, 2813, 9718, 17457, 97662]) {
     const hand = seed % 2 ? 1 : -1
