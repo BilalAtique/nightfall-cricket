@@ -166,3 +166,18 @@ test('guard taps lift the toe between beats and settle on the same frame in repl
   assert.ok(first.distanceTo(toe('setup', -2, 6.14)) < 1e-6)
   assert.ok(toe('active', -0.97, 14.3).distanceTo(toe('flight', -0.97, 0.8)) < 1e-6)
 })
+
+test('a straight drive presents a vertical blade and extends the front arm beyond the pad', () => {
+  for (const hand of [-1, 1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    player.root.scale.x = hand
+    player.pose('shot', 0.45, { type: 'drive', aim: 0, contact: { x: 0.32, y: 0.45, z: -0.65 } })
+    const top = player.root.getObjectByName('hand').getWorldPosition(new Vector3())
+    const toe = player.batTip.getWorldPosition(new Vector3())
+    const elbow = player.root.getObjectByName('forearm').getWorldPosition(new Vector3())
+    const boot = player.root.getObjectByName('shoe').getWorldPosition(new Vector3())
+    assert.ok(Math.abs(top.z - toe.z) < 0.04, 'handle trails the toe at contact')
+    assert.ok(top.z < boot.z, 'contact should be in front of the boot')
+    assert.ok(elbow.y > top.y + 0.16 && elbow.z < top.z, 'lead elbow must stay high and forward')
+  }
+})

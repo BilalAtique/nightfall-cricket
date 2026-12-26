@@ -335,6 +335,13 @@ function batting(rig, t, opts) {
     0.338 + 0.362 * low,
     kneel,
   )
+  // Bring the handle through in front of the pad on a grounded drive.
+  // Preserve the existing flatter path for a ball outside the normal reach.
+  const straight =
+    type === 'drive' && !loft
+      ? ramp(y, 0.06, 0.315) * (1 - ramp(y, 0.82, 1.05)) * ramp(x, -0.118, 0.135) * (1 - ramp(x, 0.82, 1.18))
+      : 0
+  if (straight) strike.lerp(v(-0.215 + 0.6 * (x - 0.32), -0.97, 0.02).normalize(), straight).normalize()
   const across = Math.sin(aim)
   const pitch = Math.atan2(-strike.z, -strike.y)
   const bank = Math.asin(strike.x)
@@ -455,6 +462,11 @@ function batting(rig, t, opts) {
   const finishRoll = ramp(t, 0.539, 0.725)
   if (loft && !cross && !block) twist[1] += 0.48 * finishRoll
   if (pull || sweep) twist[0] -= (sweep ? 0.73 : 0.44) * finishRoll
+  if (straight) {
+    elbows[0] +=
+      straight * (0.11 + 0.55 * ramp(y, 0.4, 0.82)) * ramp(t, 0.356, 0.45) * (1 - ramp(t, 0.49, 0.57))
+    elbows[1] -= straight * 0.44 * ramp(t, 0.4, 0.47) * (1 - ramp(t, 0.482, 0.565))
+  }
   hold(rig, grip, direction, motion.z, elbows, reach, twist)
   const lead = backFoot ? ramp(t, 0.232, 0.408) : stride
   const frontX = backFoot
