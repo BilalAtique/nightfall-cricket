@@ -758,12 +758,12 @@ function batting(rig, t, opts) {
   if (opts.missed && backFoot && opts.timing > 0.103) {
     // A very late swing can leave the handle in the path of a bouncer.
     // Estimate the line of the raised shaft at ball height and draw both
-    // gloves to the nearer clear side before starting the downswing.
+    // gloves to the nearer clear side. Allow room for the padded fingers.
     const late = ramp(opts.timing, 0.103, 0.131) * ramp(y, 0.69, 0.86)
     const offset = x - (0.5 + 0.63 * Math.max(0, y - 1))
-    const clearance = 0.12 + 0.083 * ramp(y, 1.03, 1.34)
+    const clearance = 0.159 + 0.044 * ramp(y, 1, 1.23)
     const dodge = (offset >= 0 ? 1 : -1) * Math.max(0, clearance - Math.abs(offset))
-    grip.x -= dodge * late * ramp(t, 0.16, 0.202 + 0.029 * ramp(y, 1, 1.4)) * (1 - ramp(t, 0.28, 0.374))
+    grip.x -= dodge * late * ramp(t, 0.16, 0.201 + 0.03 * ramp(y, 1, 1.4)) * (1 - ramp(t, 0.28, 0.374))
   }
   const direction = bladeDirection(motion.x, motion.y)
   if (opts.edgeBall && Math.abs(t - 0.45) < 0.08) {

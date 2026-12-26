@@ -369,8 +369,8 @@ test('the top hand follows the forearm as the drive turns over', () => {
   }
 })
 
-function willowClearance(bat, local, scale) {
-  const { index, attributes } = bat.geometry
+function ballClearance(mesh, local, scale) {
+  const { index, attributes } = mesh.geometry
   const tri = new Triangle()
   const point = new Vector3()
   let gap = Infinity
@@ -378,6 +378,7 @@ function willowClearance(bat, local, scale) {
     tri.a.fromBufferAttribute(attributes.position, index.getX(i))
     tri.b.fromBufferAttribute(attributes.position, index.getX(i + 1))
     tri.c.fromBufferAttribute(attributes.position, index.getX(i + 2))
+    if (tri.getArea() < 1e-12) continue
     tri.closestPointToPoint(local, point)
     gap = Math.min(gap, point.distanceTo(local))
   }
@@ -417,12 +418,12 @@ test('edges brush the rim and travel behind the wicket without passing through t
       const ball = bat.worldToLocal(new Vector3().copy(d.contact))
       assert.ok(Math.abs(ball.x) > 0.08 && ball.y < -0.18, 'edge met the middle or handle')
       if (type === 'drive' || type === 'defend') assert.equal(Math.sign(ball.x), Math.sign(hand * r.aim))
-      assert.ok(Math.abs(willowClearance(bat, ball, scale)) < 0.00001)
+      assert.ok(Math.abs(ballClearance(bat, ball, scale)) < 0.00001)
       for (const ms of [-5, -2, -1, -0.1, 0.1, 1, 2, 5, 10, 20, 30]) {
         const u = ms / 1000
         const toe = sample(player, g, u)
         const local = bat.worldToLocal(new Vector3().copy(u < 0 ? d.at(d.contactTime + u) : r.at(u)))
-        assert.ok(willowClearance(bat, local, scale) > 0, type + ' clipped at ' + ms + ' ms')
+        assert.ok(ballClearance(bat, local, scale) > 0, type + ' clipped at ' + ms + ' ms')
         if (u < 0) assert.ok(toe.distanceTo(sample(player, { d, shot, pending: r }, u)) < 1e-7)
       }
       assert.ok(impact.distanceTo(sample(player, g, 0)) < 1e-7)
@@ -675,7 +676,7 @@ test('late cuts, checked pulls and fine sweeps let the ball travel behind square
         const u = ms / 1000
         sample(player, { d, shot, r }, u)
         const ball = bat.worldToLocal(new Vector3().copy(ms < 0 ? d.at(d.contactTime + u) : r.at(u)))
-        const gap = willowClearance(bat, ball, 1)
+        const gap = ballClearance(bat, ball, 1)
         assert.ok(ms ? gap > 0 : Math.abs(gap) < 0.00001, type + ' clearance at ' + ms + ' ms was ' + gap)
       }
     }
@@ -686,19 +687,24 @@ test('a late cross-bat miss lets the rising ball past the raised handle', () => 
   for (const hand of [1, -1]) {
     const player = createPlayer({ role: 'batter', hand })
     const bat = player.batTip.parent
-    for (const [seed, type, length, aim, timing, scale] of [
-      [1028, 'cut', 1.52, 1.36, 0.142, 1.039],
-      [1152, 'pull', 2.5, -1.19, 0.144, 0.961],
+    const gloves = player.root.children.filter((part) => part.name === 'hand')
+    assert.equal(gloves.length, 2)
+    for (const [seed, type, length, aim, timing, scale, style, line] of [
+      [1028, 'cut', 1.52, 1.36, 0.142, 1.039, 'slower', 0.18],
+      [1152, 'pull', 2.5, -1.19, 0.144, 0.961, 'slower', 0.18],
+      [1036, 'cut', 0.5, 1.36, 0.144, 0.961, 'pace', 0.21],
     ]) {
       player.root.scale.set(hand * scale, scale, scale)
-      const d = makeDelivery({ seed, hand, style: 'slower', speed: 135, length, line: 0.18 * hand })
+      const d = makeDelivery({ seed, hand, style, speed: 135, length, line: line * hand })
       const shot = { type, aim: aim * hand, timing }
       const r = resolveShot({ delivery: d, ...shot })
       assert.ok(!r.hit && !r.pad)
       for (let ms = 15; ms <= 50; ms++) {
         sample(player, { d, shot, r }, ms / 1000)
-        const local = bat.worldToLocal(new Vector3().copy(r.at(ms / 1000)))
-        assert.ok(willowClearance(bat, local, scale) > 0, type + ' nicked a miss at ' + ms + ' ms')
+        for (const part of [bat, ...gloves]) {
+          const local = part.worldToLocal(new Vector3().copy(r.at(ms / 1000)))
+          assert.ok(ballClearance(part, local, scale) > 0, part.name + ' nicked a miss at ' + ms + ' ms')
+        }
       }
     }
   }
