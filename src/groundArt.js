@@ -9,14 +9,14 @@ export function randomSource(seed) {
   }
 }
 
-function canvas(w, h) {
+export function canvas(w, h) {
   const c = document.createElement('canvas')
   c.width = w
   c.height = h
   return c.getContext('2d')
 }
 
-function texture(ctx, repeat = false) {
+export function texture(ctx, repeat = false) {
   const map = new THREE.CanvasTexture(ctx.canvas)
   map.colorSpace = THREE.SRGBColorSpace
   if (repeat) map.wrapS = map.wrapT = THREE.RepeatWrapping
@@ -33,7 +33,7 @@ function gradient(ctx, x, y, r, color, fade) {
 }
 
 // Interpolated, seamless noise with an adjustable horizontal aspect ratio.
-function layer(field, width, height, nx, ny, amplitude, rng) {
+export function layer(field, width, height, nx, ny, amplitude, rng) {
   const grid = Float32Array.from({ length: nx * ny }, () => (rng() - 0.5) * amplitude)
   for (let y = 0; y < height; y++) {
     const gy = (y * ny) / height,
@@ -191,7 +191,7 @@ function grassGrain(rand) {
   return map
 }
 
-function outfield(rand, day) {
+function outfield(rand, day, heritage) {
   const size = 1024,
     ctx = canvas(size, size)
   const img = ctx.createImageData(size, size)
@@ -206,16 +206,20 @@ function outfield(rand, day) {
         p = j * size + i
       const radius = Math.sqrt(x * x + z * z)
       const shade = Math.min(1, Math.max(0, (radius - 30) / 45))
-      const cut = (Math.floor((x + 2.9) / 5.8) & 1) * 12 + (Math.floor(z / 5.8) & 1) * 6
       const rough = soil[p] + (rand() - 0.5) * 11
+      const stripe = heritage ? radius + rough * 0.007 : x + 2.9 + rough * 0.007
+      const cut =
+        (Math.floor(stripe / (heritage ? 4.7 : 5.8)) & 1) * 11 +
+        (Math.floor((z + rough * 0.005) / 5.8) & 1) * 5
       const mow = day
         ? cut * 1.25 + rough - 7 * shade - 20 * shade ** 6
         : cut + rough - 18 * shade - 28 * shade ** 6
-      const edge = Math.min(7.68 - Math.abs(x), 11.9 - Math.abs(z)) + rough * 0.018
+      const edge = Math.min(7.68 - Math.abs(x), 12.4 - Math.abs(z)) + rough * 0.018
       const square = Math.min(1, Math.max(0, edge * 1.35))
-      img.data[p * 4] = (day ? 67 : 53) + mow + rough * 0.36 + square * 24
-      img.data[p * 4 + 1] = (day ? 131 : 123) + mow
-      img.data[p * 4 + 2] = (day ? 54 : 67) + mow * 0.55 + shade * 8 - square * 5
+      const sunlight = day ? 1 : 0.66 + 0.34 * saturate(1 - radius / 86)
+      img.data[p * 4] = (day ? 66 : 51) + mow + rough * 0.36 + square * 24
+      img.data[p * 4 + 1] = ((day ? 126 : 119) + mow) * sunlight
+      img.data[p * 4 + 2] = (day ? 57 : 65) + mow * 0.55 + shade * 8 - square * 5
       img.data[p * 4 + 3] = 255
     }
   }
@@ -235,7 +239,55 @@ function outfield(rand, day) {
   return texture(ctx)
 }
 
-function strip(rand) {
+// Shrinkage cracks follow the interfaces of irregular clay plates. A sparse
+// mask and a fractured lip give each patch a different degree of weathering.
+function clay(rand) {
+  const spacing = 19
+  const points = Float32Array.from({ length: 22 * 126 * 2 }, () => 0.12 + rand() * 0.76)
+  return (x, y) => {
+    const u = x / spacing + 2,
+      v = y / spacing + 2
+    const i = Math.floor(u),
+      j = Math.floor(v)
+    let first = 9,
+      second = 9
+    for (let row = j - 1; row <= j + 1; row++) {
+      for (let col = i - 1; col <= i + 1; col++) {
+        const p = (row * 22 + col) * 2,
+          dx = points[p] + col - u,
+          dy = points[p + 1] + row - v
+        const distance = dx * dx + dy * dy
+        if (distance < first) {
+          second = first
+          first = distance
+        } else if (distance < second) second = distance
+      }
+    }
+    const lip = (second - first) * spacing
+    return -55 * saturate(1 - lip / 1.75) + 13 * saturate(1 - Math.abs(lip - 2) / 1.2)
+  }
+}
+
+function seam(ctx, rng, x, y, width, count, heading) {
+  ctx.beginPath()
+  ctx.moveTo(x, y)
+  for (let s = 0; s < count; s++) {
+    const direction = heading + (rng() - 0.5) * 1.9
+    x += Math.sin(direction) * (1.2 + rng() * 3.7)
+    y += Math.cos(direction) * (2 + rng() * 3)
+    ctx.lineTo(x, y)
+    if (rng() < 0.2) {
+      ctx.lineTo(x + (rng() - 0.5) * 12, y + 3)
+      ctx.lineTo(x + (rng() - 0.5) * 14, y + 6)
+      ctx.moveTo(x, y)
+    }
+  }
+  ctx.lineWidth = width
+  ctx.strokeStyle = '#44241595'
+  ctx.stroke()
+}
+
+function strip(rand, kind, day) {
   // One centimetre per texel. Both ends share dimensions but have independent
   // abrasion, boot marks and high-impact spots on the good length.
   const w = 768,
@@ -244,6 +296,13 @@ function strip(rand) {
   const image = ctx.createImageData(w, h),
     pixels = image.data
   const soil = new Float32Array(w * h)
+  const green = kind === 'green',
+    dry = kind === 'dry'
+  const joint = dry ? clay(randomSource(866)) : null
+  const cover = new Float32Array(w * h)
+  layer(cover, w, h, 23, 15, 1, rand)
+  layer(cover, w, h, 84, 67, 0.72, rand)
+  layer(cover, w, h, 120, 305, 0.36, rand)
   layer(soil, w, h, 19, 44, 20, rand)
   layer(soil, w, h, 61, 177, 18, rand)
   layer(soil, w, h, 229, 711, 20, rand)
@@ -254,12 +313,24 @@ function strip(rand) {
         dz = Math.abs(y - h / 2)
       const grit = soil[p] + (rand() - 0.5) * 30
       const edge = Math.max(dx - 152.5, dz - 1130)
-      const baked = Math.min(1, Math.max(0, 0.53 - (edge + grit * 0.18) / 5))
-      const dust = Math.min(1, Math.max(0, 1 - dx / 100)) * 13
-      const grain = grit - (Math.floor(x / 26) & 1) * 4
-      pixels[4 * p] = 96 + baked * (94 + dust) + grain
-      pixels[4 * p + 1] = 130 + baked * (27 + dust) + grain
-      pixels[4 * p + 2] = 71 + baked * (43 + dust) + grain
+      const baked = saturate(0.53 - (edge + grit * 0.18) / 5)
+      const wear = saturate(1 - dx / 83)
+      const stubble = dry
+        ? 0
+        : green
+          ? saturate(0.71 + cover[p] * 0.72 - wear * 0.34 + grit * 0.006)
+          : saturate((cover[p] - 0.13) * 0.6 + (dx - 110) * 0.002 + grit * 0.003)
+      const dust = wear * 11 + cover[p] * 9
+      const plates =
+        joint && edge < 0
+          ? joint(x - 231.5 + soil[p] * 0.067, y - 150 + soil[p] * 0.065) * saturate(0.34 + cover[p] * 1.6)
+          : 0
+      const grain = grit * 0.94 + plates - (Math.floor(x / 26) & 1) * 3
+      const rough = (day ? 104 : 95) + cover[p] * 14 + (Math.floor(x / 92) & 1) * 5
+      const sand = (dry ? 201 : 183) + dust - stubble * 79
+      pixels[4 * p] = rough + baked * (sand - rough) + grain
+      pixels[4 * p + 1] = 130 + baked * ((dry ? 28 : 18) + dust - stubble * 11) + grain
+      pixels[4 * p + 2] = 68 + baked * ((dry ? 30 : 35) + dust - stubble * 47) + grain
       pixels[4 * p + 3] = Math.min(32, 383 - dx, 1279 - dz) * 8
     }
   }
@@ -273,24 +344,25 @@ function strip(rand) {
         z = 30 + rand() * 1040
       gradient(ctx, x, z, 6 + rand() * 25, '#5d3d1d38', '#70431900')
     }
-    // Light branching hairline fractures on the rolled surface.
-    for (let i = 0; i < 68; i++) {
-      let x = rand() * 260 - 130,
-        y = rand() * 1060
-      ctx.beginPath()
-      ctx.moveTo(x, y)
-      for (let s = 0; s < 8; s++) {
-        x += rand() * 7 - 3.5
-        y += rand() * 4
-        ctx.lineTo(x, y)
-        if (rand() < 0.16) {
-          ctx.lineTo(x + rand() * 10 - 5, y + 5)
-          ctx.moveTo(x, y)
-        }
+    if (green) {
+      for (let i = 0; i < 8000; i++) {
+        const x = (rand() - 0.5) * 305,
+          y = rand() * 1120
+        ctx.fillStyle = i % 3 ? '#42511f4f' : '#dbd78d70'
+        ctx.fillRect(x, y, 0.5 + rand(), 1 + rand() * 5)
       }
-      ctx.lineWidth = 0.56 + rand() * 0.5
-      ctx.strokeStyle = '#4722145e'
-      ctx.stroke()
+    } else {
+      for (let i = 0; i < (dry ? 78 : 51); i++) {
+        seam(
+          ctx,
+          rand,
+          rand() * 252 - 126,
+          rand() * 1040,
+          (dry ? 0.91 : 0.5) + rand() * 0.64,
+          4 + Math.floor(rand() * (dry ? 21 : 10)),
+          (rand() - 0.5) * 0.83,
+        )
+      }
     }
     for (let i = 0; i < 2500; i++) {
       const x = (rand() + rand() - 1) * 108,
@@ -299,14 +371,15 @@ function strip(rand) {
       ctx.fillRect(x, y, rand() * 2, rand() * 3)
     }
     for (const side of [-1, 1]) {
-      gradient(ctx, side * 58, 944, 58, '#673f224e', '#79481700')
+      gradient(ctx, side * 58, 944, 58, dry ? '#6c311789' : '#673f2266', '#79481700')
+      gradient(ctx, side * 94, 856, 38, '#77361d55', '#79481700')
       for (let i = 0; i < 140; i++) {
         const x = side * 51 + (rand() + rand() - 1) * 49,
           y = 942 + (rand() + rand() - 1) * 152
         ctx.save()
         ctx.translate(x, y)
         ctx.rotate((rand() - 0.5) * 1.8)
-        ctx.fillStyle = i % 3 ? '#7143203f' : '#f0dcac41'
+        ctx.fillStyle = i % 3 ? '#61391854' : '#f0dcac70'
         for (let j = 0; j < 6; j++) ctx.fillRect(rand() * 5, j * 2, 4 + rand() * 4, 1.4)
         ctx.restore()
       }
@@ -314,14 +387,14 @@ function strip(rand) {
     // Return, bowling and popping creases. Blue marks guide the wide call.
     ctx.fillStyle = '#4075aeb9'
     for (const side of [-1, 1]) ctx.fillRect(side * 89 - 1.8, 884, 3.6, 122)
-    ctx.fillStyle = '#fffde9'
+    ctx.fillStyle = '#fffde9ef'
     ctx.fillRect(-135, 1006, 270, 5)
     ctx.fillRect(-192, 879, 384, 5)
     for (const side of [-1, 1]) ctx.fillRect(side * 135 - 3, 884, 6, 244)
-    for (let i = 0; i < 1400; i++) {
+    for (let i = 0; i < 2400; i++) {
       const x = (rand() - 0.5) * 370,
         y = (i % 2 ? 882 : 1008) + (rand() - 0.5) * 9
-      ctx.fillStyle = i % 3 ? '#af8f6f52' : '#fffbe979'
+      ctx.fillStyle = i % 3 ? '#af8f6f87' : '#fffbe9c9'
       ctx.fillRect(x, y, rand() * 2, rand() * 1.4)
     }
     for (const x of [-9.52, 0, 9.52]) gradient(ctx, x, 1006, 8, '#2c1c0ee6', '#482c0e00')
@@ -330,11 +403,11 @@ function strip(rand) {
   return texture(ctx)
 }
 
-export function turf(day) {
+export function turf(day, kind = 'balanced', heritage = false) {
   const rng = randomSource(423)
-  const material = new THREE.MeshLambertMaterial({ map: outfield(rng, day) })
+  const material = new THREE.MeshLambertMaterial({ map: outfield(rng, day, heritage) })
   const detail = grassGrain(rng),
-    pitch = strip(rng)
+    pitch = strip(rng, kind, day)
   // These two textures live only in shader uniforms, outside material.map.
   material.addEventListener('dispose', () => {
     detail.dispose()
@@ -357,9 +430,11 @@ export function turf(day) {
         // Distant mip levels can bleed the pitch into the entire outfield
         // when sampling the clamped outer texels at a shallow angle.
         vec2 edge = abs(stripUv - 0.5);
-        baked.a *= 1.0 - smoothstep(0.49, 0.5, max(edge.x, edge.y));
+        baked.a *= 1.0 - smoothstep(0.35,0.5,edge.x);
+        baked.a *= 1.0 - smoothstep(0.45,0.5,edge.y);
         vec3 blade = texture2D(grassDetail, surfaceMeters / 3.8).rgb * 2.0;
-        diffuseColor.rgb = mix(diffuseColor.rgb * blade, baked.rgb, baked.a);
+        diffuseColor.rgb = mix(diffuseColor.rgb, baked.rgb, baked.a)
+                           * mix(blade,vec3(1.0), baked.a*.69);
       `,
       )
   }
@@ -402,35 +477,73 @@ export function crowdMap() {
     for (let col = 0; col < 32; col++) {
       ctx.save()
       ctx.translate(col * 32, row * 64)
-      ctx.fillStyle = '#253e63'
-      ctx.fillRect(0, 38, 32, 26)
-      oval(16, 39, 14, 16, '#42759a')
-      if (rand() < 0.94) {
-        const x = 14 + rand() * 4,
-          y = 11 + rand() * 13
+      ctx.beginPath()
+      ctx.rect(0, 0, 32, 64)
+      ctx.clip()
+      ctx.fillStyle = '#213856'
+      ctx.fillRect(0, 36, 32, 28)
+      oval(16, 38, 14, 14, '#346390')
+      if (rand() < 0.96) {
+        const x = 12 + rand() * 7,
+          y = 10 + rand() * 17
         const shirt = jerseys[Math.floor(rand() * jerseys.length)]
         const skin = faces[Math.floor(rand() * faces.length)]
-        if (rand() < 0.18) {
-          ctx.lineWidth = 5
+        const hair = ['#171720', '#533c31', '#28212a', '#deb78f'][Math.floor(rand() * 4)]
+        const shoulder = 10 + rand() * 4.5
+        const fabric = ctx.createLinearGradient(x - shoulder, 0, x + shoulder, 0)
+        fabric.addColorStop(0, '#101621')
+        fabric.addColorStop(0.24, shirt)
+        fabric.addColorStop(0.8, shirt)
+        fabric.addColorStop(1, '#1e2833')
+        oval(x, y + 21, shoulder, 11, fabric)
+        ctx.fillStyle = fabric
+        ctx.fillRect(x - shoulder * 0.75, y + 21, shoulder * 1.5, 22)
+        if (rand() < 0.28) {
+          ctx.fillStyle = '#f7f9f884'
+          ctx.fillRect(x - 8, y + 17, 16, 3)
+          ctx.fillRect(x - 8, y + 22, 16, 1.5)
+        }
+        const cheering = rand() < 0.19
+        for (const side of [-1, 1]) {
+          const raised = cheering || rand() < 0.13
+          const elbow = x + side * (shoulder + 2)
+          ctx.lineWidth = 3.8
+          ctx.lineCap = 'round'
           ctx.strokeStyle = skin
           ctx.beginPath()
-          ctx.moveTo(12, y + 21)
-          ctx.lineTo(5, y + 15)
-          ctx.lineTo(2, y - 9)
+          ctx.moveTo(x + side * shoulder * 0.64, y + 16)
+          ctx.lineTo(elbow, raised ? y + 8 : y + 30)
+          ctx.lineTo(raised ? x + side * 12 : x + side * 0.7, raised ? y - 9 : y + 36)
+          ctx.stroke()
+          ctx.strokeStyle = shirt
+          ctx.lineWidth = 6.1
+          ctx.beginPath()
+          ctx.moveTo(x + side * shoulder * 0.55, y + 14)
+          ctx.lineTo(x + side * shoulder * 0.93, raised ? y + 12 : y + 21)
           ctx.stroke()
         }
-        oval(x, y + 23, 15, 13, shirt)
-        ctx.fillStyle = shirt
-        ctx.fillRect(x - 13, y + 23, 26, 13)
-        ctx.fillStyle = '#0a1b4269'
-        ctx.fillRect(x - 13, y + 23, 7, 13)
-        oval(x, y + 12, 6, 4, '#4a3030')
-        oval(x, y, 8, 10, skin)
-        oval(x - 2, y - 4, 8, 7, '#201f2c')
-        oval(x + 2, y + 2, 6, 6, skin)
-        if (rand() < 0.5) {
-          oval(x, y - 6, 9, 5, shirt)
-          ctx.fillRect(x - 6, y - 6, 17, 3)
+        ctx.fillStyle = '#111c326d'
+        ctx.fillRect(x - shoulder * 0.79, y + 24, 3, 15)
+        oval(x, y + 9, 4.4, 5, '#442d24')
+        oval(x, y, 7.3, 9.5, hair)
+        const face = ctx.createRadialGradient(x + 3, y - 3, 1, x + 1, y, 9)
+        face.addColorStop(0, skin)
+        face.addColorStop(0.68, skin)
+        face.addColorStop(1, '#482922')
+        oval(x + 1, y + 1.5, 6.1, 8.2, face)
+        oval(x - 1, y - 5.7, 6.3, 3.9, hair)
+        if (rand() < 0.31) oval(x + 1, y + 6.7, 5.1, 3.7, '#362420')
+        ctx.fillStyle = '#2a1e1c'
+        ctx.fillRect(x - 2.3, y - 0.13, 1.5, 1.4)
+        ctx.fillRect(x + 3, y - 0.13, 1.5, 1.4)
+        ctx.fillRect(x - 0.4, y + 5, 3, 1.15)
+        if (rand() < 0.25) ctx.fillRect(x - 5, y - 1, 12, 3.9)
+        if (rand() < 0.39) {
+          const cap = rand() < 0.52 ? shirt : '#e8e2cf'
+          oval(x, y - 5.7, 7.8, 4.8, cap)
+          ctx.fillRect(x - 6, y - 4, 16, 2.5)
+          ctx.fillStyle = '#10162177'
+          ctx.fillRect(x - 4, y - 2, 11, 2.4)
         }
       }
       const shadow = ctx.createLinearGradient(0, 36, 0, 64)
@@ -512,13 +625,29 @@ export function glowMap() {
   return map
 }
 
-export function lampMap() {
+export function lampMap(day) {
   const ctx = canvas(768, 256),
     rng = randomSource(512)
   ctx.fillStyle = '#355078'
   ctx.fillRect(0, 0, 768, 256)
   for (let x = 32; x < 768; x += 64) {
     for (let y = 32; y < 256; y += 64) {
+      if (day) {
+        const mirror = ctx.createLinearGradient(0, y - 24, 0, y + 24)
+        mirror.addColorStop(0, '#3d4650')
+        mirror.addColorStop(0.62, '#9caab5')
+        mirror.addColorStop(1, '#f5f7f3')
+        ctx.fillStyle = mirror
+        ctx.beginPath()
+        ctx.arc(x, y, 26, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.strokeStyle = '#c4c9cb'
+        ctx.lineWidth = 3
+        ctx.stroke()
+        ctx.fillStyle = '#e1e6e9'
+        ctx.fillRect(x - 8, y - 6, 16, 10)
+        continue
+      }
       gradient(ctx, x, y, 42, '#ffffff', '#4470ac00')
       ctx.fillStyle = rng() > 0.18 ? '#ffffff' : '#cde8ff'
       ctx.beginPath()
@@ -549,4 +678,99 @@ export function stumpMap() {
     ctx.fillText('NIGHTFALL', -729, y)
   }
   return texture(ctx)
+}
+
+// Backlit hospitality rooms. Furniture and spectators sit behind the tinted
+// glazing. Reuse the same panoramic strip at independent offsets per box.
+export function suiteMap(day) {
+  const ctx = canvas(1536, 160),
+    rand = randomSource(2117)
+  for (let i = 0; i < 16; i++) {
+    ctx.save()
+    ctx.translate(i * 96, 0)
+    const warm = !day && rand() < 0.52
+    const glass = ctx.createLinearGradient(0, 0, 0, 160)
+    glass.addColorStop(0, warm ? '#916353' : day ? '#24557b' : '#193552')
+    glass.addColorStop(0.55, warm ? '#fad7a5' : day ? '#83acc2' : '#7185a2')
+    glass.addColorStop(0.63, warm ? '#cea875' : day ? '#386479' : '#36506a')
+    glass.addColorStop(1, '#0d1c2e')
+    ctx.fillStyle = glass
+    ctx.fillRect(0, 0, 96, 160)
+    ctx.fillStyle = warm ? '#fff2cf' : '#d7efff'
+    ctx.fillRect(12, 20 + rand() * 7, 72, 4)
+    ctx.fillStyle = '#111f3345'
+    for (let j = 0; j < 5; j++) ctx.fillRect(j * 20, 36, 2, 110)
+    for (let j = 0; j < 2; j++) {
+      if (rand() < 0.23) continue
+      const x = 23 + j * 47,
+        y = 76 + rand() * 31
+      ctx.fillStyle = '#142232ca'
+      ctx.beginPath()
+      ctx.arc(x, y, 10, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.beginPath()
+      ctx.ellipse(x, y + 37, 21, 29, 0, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.fillRect(x - 17, y + 38, 34, 14)
+    }
+    ctx.fillStyle = '#192438'
+    ctx.fillRect(0, 124, 96, 5)
+    ctx.fillStyle = day ? '#ddf7ff37' : '#c9e4ff1e'
+    ctx.beginPath()
+    ctx.moveTo(0, 134)
+    ctx.lineTo(56, 0)
+    ctx.lineTo(79, 0)
+    ctx.lineTo(9, 160)
+    ctx.lineTo(0, 160)
+    ctx.fill()
+    ctx.restore()
+  }
+  return texture(ctx, true)
+}
+
+// A low horizon hides the outer edges of the stands from the flying camera.
+// Distinct skylines keep the city and park recognisable on long sixes.
+export function distanceMap(day, heritage) {
+  const w = 2048,
+    h = 192,
+    ctx = canvas(w, h),
+    rand = randomSource(193)
+  for (let i = 0; i < 2; i++) {
+    const palette = day ? ['#97acb6', '#667e82'] : ['#435473', '#2d3c59']
+    ctx.fillStyle = palette[i]
+    for (let x = 0; x < w; x++) {
+      const a = (x / w) * Math.PI * 2
+      const edge =
+        96 + i * 30 + 16 * Math.sin(a * 6 + i) + 9 * Math.sin(17 * a) + 3 * Math.sin(43 * a) + rand() * 4
+      ctx.fillRect(x, edge, 1, h - edge)
+    }
+  }
+  if (!heritage) {
+    for (let x = 0; x < w; ) {
+      const width = 18 + Math.floor(rand() * 52),
+        top = 50 + Math.floor(76 * rand())
+      const lit = rand() > 0.44
+      ctx.fillStyle = day ? (lit ? '#859da8' : '#536d80') : lit ? '#253047' : '#354157'
+      ctx.fillRect(x, top, width, h - top)
+      ctx.fillRect(x + 4, top - 6, width * 0.45, 8)
+      ctx.fillStyle = day ? '#46596b' : '#131e34'
+      ctx.fillRect(x, top, width * 0.24, h - top)
+      if (rand() < 0.3) {
+        ctx.fillRect(x + 11, top - 22, 1, 20)
+        ctx.fillStyle = '#ff8583'
+        ctx.fillRect(x + 10, top - 23, 3, 2)
+      }
+      for (let j = top + 5; j < h; j += 7) {
+        for (let i = x + 4; i < x + width - 4; i += 6) {
+          if (rand() < 0.46) continue
+          ctx.fillStyle = day ? '#35516a7a' : rand() > 0.42 ? '#cfb48b' : '#7b91ac'
+          ctx.fillRect(i, j, 3, 3)
+        }
+      }
+      x += width + rand() * 12
+    }
+  }
+  const map = texture(ctx)
+  map.wrapS = THREE.RepeatWrapping
+  return map
 }

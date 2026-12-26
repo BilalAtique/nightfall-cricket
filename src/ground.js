@@ -1,72 +1,28 @@
 import * as THREE from 'three'
+import { willowPark } from './groundPark.js'
+import { wickets } from './groundWickets.js'
 import {
   crowdMap,
+  distanceMap,
   glowMap,
   lampMap,
   pavilionMap,
   randomSource,
   skyMap,
   sponsorMap,
-  stumpMap,
+  suiteMap,
   turf,
 } from './groundArt.js'
+import { Batch, Spectators, at, sectors, arc, tau } from './groundKit.js'
 
-const tau = 2 * Math.PI
-const sectors = 48
-const arc = tau / sectors
-const at = (a, r, y, tangent = 0) => [
-  Math.sin(a) * r + Math.cos(a) * tangent,
-  y,
-  -Math.cos(a) * r + Math.sin(a) * tangent,
-]
-
-// Static details are batched by material. Spectator rows, glass, roof panels
-// and trusses need only a few draw calls regardless of the seating capacity.
-class Batch {
-  pos = []
-  color = []
-  uv = []
-  index = []
-  palette = new Map()
-
-  quad(a, b, c, d, tint, u = 0, v = 0, width = 1, height = 1) {
-    const n = this.pos.length / 3
-    this.pos.push(...a, ...b, ...c, ...d)
-    let rgb = this.palette.get(tint)
-    if (!rgb) {
-      rgb = new THREE.Color(tint).toArray()
-      this.palette.set(tint, rgb)
-    }
-    this.color.push(...rgb, ...rgb, ...rgb, ...rgb)
-    this.uv.push(u, v, u + width, v, u + width, v + height, u, v + height)
-    this.index.push(n, n + 1, n + 2, n, n + 2, n + 3)
-  }
-
-  band(a, b, r, y, R, Y, tint, ...uv) {
-    this.quad(at(a, r, y), at(b, r, y), at(b, R, Y), at(a, R, Y), tint, ...uv)
-  }
-
-  build(group, name, params = {}) {
-    const g = new THREE.BufferGeometry()
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3))
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.color, 3))
-    if (params.map) g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2))
-    g.setIndex(this.index)
-    const mesh = new THREE.Mesh(
-      g,
-      new THREE.MeshBasicMaterial({
-        side: THREE.DoubleSide,
-        vertexColors: true,
-        ...params,
-      }),
-    )
-    mesh.name = name
-    group.add(mesh)
-    return mesh
-  }
-}
-
-function sky(group, day) {
+function sky(group, day, heritage) {
+  const skyline = new Batch()
+  for (let k = 0; k < sectors; k++)
+    skyline.band(k * arc, (k + 1) * arc, 185, -2, 185, 39, 0xffffff, (k * 2) / sectors, 0, 2 / sectors, 1)
+  skyline.build(group, heritage ? 'Foot of the hills' : 'City skyline', {
+    map: distanceMap(day, heritage),
+    alphaTest: 0.48,
+  })
   const geometry = new THREE.SphereGeometry(1, 96, 48)
   const uv = geometry.attributes.uv
   // Map the upper radian to the cloud panorama, with solid horizon below it.
@@ -91,16 +47,18 @@ function sky(group, day) {
   dome.renderOrder = 10
   dome.name = day ? 'Summer sky' : 'Blue hour'
   group.add(dome)
+  return material.map
 }
 
-function perimeter(solid, boards) {
+function perimeter(solid, boards, heritage) {
   for (let i = 0; i < 288; i++) {
     const a = (tau * i) / 288,
       b = (tau * (i + 1)) / 288
-    const color = [0xe8f6fe, 0x18cebd, 0x244b9e, 0x244b9e][i % 4]
+    const color = heritage ? [0xfff6dc, 0x14574b][i % 2] : [0xe8f6fe, 0x18cebd, 0x244b9e, 0x244b9e][i % 4]
     solid.band(a, b, 67.89, 0.008, 68, 0.145, color)
     solid.band(a, b, 68, 0.145, 68.15, 0.008, 0x23365d)
     solid.band(a, b, 68.15, 0.008, 68.34, 0.008, 0x354b38)
+    if (heritage && (i + 6) % 24 < 12) continue
     solid.band(a, b, 72, 0.01, 72.28, 1.07, 0x0d1b31)
     boards.band(a, b, 71.97, 0.09, 72.25, 0.99, 0xffffff, i / 12, 0, 1 / 12, 1)
     solid.band(a, b, 72.28, 1.07, 72.67, 1.07, 0x8791a3)
@@ -108,7 +66,18 @@ function perimeter(solid, boards) {
   }
   // Dark sight screens are essential to read the white ball out of the hand.
   for (const a of [0, Math.PI]) {
-    const p = (x, y, r = 72.6) => at(a, r, y, x)
+    const p = (x, y, r = 72.6) => at(a, r, heritage ? y * 0.77 : y, x)
+    for (const side of [-1, 1]) {
+      const x = 6.8 * side
+      solid.quad(p(x, 0), p(x + 0.16 * side, 0), p(x + 0.16 * side, 5.84), p(x, 5.84), 0x6b7583)
+      solid.quad(
+        p(x, 2.6),
+        p(x + 0.11 * side, 2.6),
+        p(x + 1.22 * side, 0.4),
+        p(x + 0.93 * side, 0.4),
+        0x526578,
+      )
+    }
     solid.quad(p(-6.8, 0.1), p(6.8, 0.1), p(6.8, 5.6), p(-6.8, 5.6), 0x09121d)
     for (let x = -6.8; x < 6.81; x += 1.36)
       solid.quad(p(x, 1, 72.58), p(x + 0.034, 1, 72.58), p(x + 0.034, 5.6, 72.58), p(x, 5.6, 72.58), 0x2a3749)
@@ -186,25 +155,19 @@ function tier(solid, people, rand, k, upper, day) {
   }
 }
 
-function suites(solid, rand, a, b, r, y, h, day) {
-  const paneColors = day
-    ? [0x4e7c9a, 0x346585, 0x82afc5, 0x5b8eae, 0x285076, 0x4c7393]
-    : [0x15293e, 0x294561, 0xba9871, 0x567083, 0x1b3550, 0x354c6b]
+function suites(solid, glass, rand, a, b, r, y, h, day) {
   solid.band(a, b, r, y, r, y + h, 0x122438)
+  const shift = Math.floor(rand() * 16)
   for (let j = 0; j < 8; j++) {
     const left = a + ((b - a) * j) / 8,
-      right = left + (b - a) / 8 - 0.0016
-    const color = paneColors[Math.floor(rand() * paneColors.length)]
-    solid.band(left, right, r - 0.24, y + 0.18, r - 0.24, y + h - 0.18, color)
-    solid.band(left, right, r - 0.26, y + h * 0.52, r - 0.26, y + h * 0.57, 0x273952)
-    solid.band(left, right, r - 0.27, y + h - 0.25, r - 0.27, y + h - 0.16, day ? 0xadc6d3 : 0xfbe2bb)
-    if (rand() > 0.35) {
-      const x = left + 0.003
-      solid.band(x, x + 0.005, r - 0.31, y + 0.19, r - 0.31, y + 0.63, 0x223b4b)
-      solid.band(x + 0.001, x + 0.004, r - 0.31, y + 0.63, r - 0.31, y + 0.89, 0x223b4b)
-    }
+      right = left + (b - a) / 8 - 0.00125
+    const tint = rand() > 0.45 ? 0xffffff : 0xb8c9d6
+    glass.band(left, right, r - 0.36, y + 0.18, r - 0.36, y + h - 0.18, tint, (shift + j) / 16, 0, 1 / 16, 1)
+    solid.band(left, left + 0.0012, r - 0.55, y + 0.03, r - 0.55, y + 0.79, 0x587285)
   }
-  solid.band(a, b, r - 0.38, y, r - 0.38, y + 0.2, 0x677990)
+  solid.band(a, b, r - 0.64, y + 0.73, r - 0.64, y + 0.79, day ? 0x95a8b6 : 0x7d93ab)
+  solid.band(a, b, r - 0.55, y, r - 0.55, y + 0.22, 0x687d90)
+  solid.band(a, b, r - 0.55, y + h - 0.21, r - 0.55, y + h - 0.05, 0x1b2740)
 }
 
 function roof(solid, k, day) {
@@ -280,9 +243,9 @@ function pavilion(group, solid) {
   signs.build(group, 'Pavilion fascia', { map: pavilionMap() })
 }
 
-function stands(group, solid, boards, rand, day) {
-  const people = new Batch()
+function stands(group, solid, boards, people, rand, day) {
   pavilion(group, solid)
+  const glass = new Batch()
   for (let k = 0; k < sectors; k++) {
     const a = k * arc,
       b = a + arc,
@@ -290,17 +253,27 @@ function stands(group, solid, boards, rand, day) {
     const pavilion = span < 0.26
     solid.band(a, b, 73.95, -0.25, 73.95, 1.34, 0x30445d)
     solid.band(a, b, 73.95, 1.34, 74.6, 1.34, 0xe2ecf7)
+    for (const [r, y] of [
+      [73.85, 1.34],
+      [85.3, 10.85],
+    ]) {
+      solid.band(a, b, r, y + 0.44, r, y + 0.49, 0xbac5cd)
+      for (let j = 0; j < 6; j++) {
+        const t = a + (arc * j) / 6
+        solid.band(t, t + 0.0009, r - 0.23, y - 0.08, r - 0.23, y + 0.49, 0x677589)
+      }
+    }
     tier(solid, people, rand, k, false, day)
     solid.band(a, b, 86.5, 7.2, 86.5, 8.64, 0x233550)
     boards.band(a, b, 86.42, 7.73, 86.42, 8.5, 0xeefaff, k * 0.5, 0, 0.5, 1)
-    suites(solid, rand, a, b, 87, 8.6, 1.87, day)
+    suites(solid, glass, rand, a, b, 87, 8.6, 1.87, day)
     solid.band(a, b, 85.5, 10.46, 87.55, 10.46, 0x34476a)
     solid.band(a, b, 85.5, 10.46, 85.5, 10.92, 0x798fad)
     solid.band(a, b, 85.45, 10.48, 85.45, 10.57, day ? 0xd1e6ed : 0x88f4ff)
     solid.band(a, b, 85.5, 10.92, 87.55, 10.92, 0x8293aa)
     if (pavilion) {
-      suites(solid, rand, a, b, 89.5, 10.9, 2, day)
-      suites(solid, rand, a, b, 89, 12.9, 2.2, day)
+      suites(solid, glass, rand, a, b, 89.5, 10.9, 2, day)
+      suites(solid, glass, rand, a, b, 89, 12.9, 2.2, day)
       solid.band(a, b, 87.8, 12.82, 87.8, 13.2, 0x6c859e)
       solid.band(a, b, 86.5, 15.1, 93, 15.1, 0x526585)
       solid.band(a, b, 86.5, 15.1, 86.5, 15.68, 0xd8e5f1)
@@ -313,20 +286,53 @@ function stands(group, solid, boards, rand, day) {
       if (span > 0.5) roof(solid, k, day)
     }
   }
-  people.build(group, 'Spectators', { map: crowdMap(), alphaTest: 0.42 })
+  glass.build(group, 'Members’ suites', { map: suiteMap(day) })
 }
 
-function floodlights(group, solid, day) {
+function floodlights(group, solid, day, heritage) {
   const lamps = new Batch(),
     halos = new Batch()
   for (let i = 0; i < 8; i++) {
     const angle = ((i + 0.5) * tau) / 8
-    const h = Math.abs(Math.sin(angle)) > 0.5 ? 26.3 : 22.5
-    const p = (x, y, r = 101) => at(angle, r, h + y, x)
-    for (const sign of [-1, 1]) {
-      solid.quad(p(sign * 1.7, -6), p(sign * 2.12, -6), p(sign * 2.9, 1), p(sign * 2.55, 1), 0x667693)
-      solid.quad(p(sign * 2, -5), p(sign * 2, -4.75), p(sign * -2.6, -1.3), p(sign * -2.6, -1.55), 0x8192a6)
+    if (heritage && Math.abs(Math.sin(angle)) > 0.5) continue
+    const h = heritage ? 19.1 : Math.abs(Math.sin(angle)) > 0.5 ? 26.3 : 22.5
+    const p = (x, y, r = 101) => at(angle, r - (heritage ? 9 : 0), h + y, x * (heritage ? 0.78 : 1))
+    if (heritage) {
+      for (const side of [-1, 1]) {
+        solid.quad(p(side * 0.9, -19), p(side * 1.31, -19), p(side * 0.89, -2), p(side * 0.52, -2), 0x637080)
+        for (let j = 0; j < 8; j++) {
+          const y = j * 2 - 18
+          solid.quad(
+            p(side * 0.89, y),
+            p(-side * 0.89, y + 2),
+            p(-side * 0.89, y + 2.2),
+            p(side * 0.89, y + 0.2),
+            0x6b7983,
+          )
+        }
+      }
     }
+    for (const sign of [-1, 1]) {
+      solid.quad(
+        p(sign * (heritage ? 0.61 : 1.7), -6),
+        p(sign * (heritage ? 0.9 : 2.12), -6),
+        p(sign * 2.9, 1),
+        p(sign * 2.55, 1),
+        0x667693,
+      )
+      solid.quad(
+        p(sign * (heritage ? 0.88 : 2), -5),
+        p(sign * (heritage ? 0.88 : 2), -4.75),
+        p(sign * -2.6, -1.3),
+        p(sign * -2.6, -1.55),
+        0x8192a6,
+      )
+    }
+    // Access catwalk, cable rail and narrow braces around each light bank.
+    solid.quad(p(-5.55, -2.05), p(5.55, -2.05), p(5.55, -1.9), p(-5.55, -1.9), 0x697887)
+    solid.quad(p(-5.27, 2.31, 100), p(5.27, 2.31, 100), p(5.27, 2.38, 100), p(-5.27, 2.38, 100), 0x5c6a77)
+    for (let x = -5.24; x < 5.25; x += 1.49)
+      solid.quad(p(x, 1.79, 100), p(x + 0.07, 1.79, 100), p(x + 0.07, 2.36, 100), p(x, 2.36, 100), 0x46566c)
     solid.quad(p(-5.2, -1.86), p(5.2, -1.86), p(5.2, 1.86, 100), p(-5.2, 1.86, 100), 0x3c4e6d)
     lamps.quad(
       p(-5, -1.67, 100.9),
@@ -336,12 +342,13 @@ function floodlights(group, solid, day) {
       day ? 0x8997a1 : 0xffffff,
     )
     if (day) continue
+    halos.quad(p(-22, -1.1, 97), p(22, -1.1, 97), p(22, 1.1, 97), p(-22, 1.1, 97), 0x5a7498)
     halos.quad(p(-16, -11, 98), p(16, -11, 98), p(16, 11, 98), p(-16, 11, 98), 0xb4ceff)
     for (const dx of [-2.9, 0, 2.9]) {
       halos.quad(p(dx - 6, -5, 97.9), p(dx + 6, -5, 97.9), p(dx + 6, 5, 97.9), p(dx - 6, 5, 97.9), 0xaed3ff)
     }
   }
-  lamps.build(group, 'Floodlight arrays', { map: lampMap(), fog: day })
+  lamps.build(group, 'Floodlight arrays', { map: lampMap(day), fog: day })
   if (day) return null
   const glow = glowMap()
   const bloom = halos.build(group, 'Light spill', {
@@ -351,13 +358,13 @@ function floodlights(group, solid, day) {
     depthWrite: false,
     fog: false,
     side: THREE.FrontSide,
-    opacity: 0.56,
+    opacity: 0.43,
   })
   bloom.renderOrder = 1
   return glow
 }
 
-function crowdFlashes(group, glow, rand) {
+function crowdFlashes(group, glow, rand, heritage) {
   const count = 19,
     geometry = new THREE.BufferGeometry()
   const positions = new THREE.BufferAttribute(new Float32Array(count * 3), 3).setUsage(THREE.DynamicDrawUsage)
@@ -384,9 +391,12 @@ function crowdFlashes(group, glow, rand) {
     for (let i = 0; i < count; i++) {
       if (time - times[i] > 0.12 || times[i] - time > 2) {
         const a = rand() * tau,
-          h = rand() * 5.6
-        const upper = rand() < 0.5 && Math.abs(Math.sin(a)) > 0.26
-        positions.setXYZ(i, ...at(a, upper ? 86.8 + h * 1.7 : 73.8 + h * 1.91, (upper ? 11.6 : 2.1) + h))
+          h = rand() * (heritage ? 1.05 : 5.6)
+        const upper = !heritage && rand() < 0.5 && Math.abs(Math.sin(a)) > 0.26
+        positions.setXYZ(
+          i,
+          ...at(a, upper ? 86.8 + h * 1.7 : 73.8 + h * 1.91, (upper ? 11.6 : heritage ? 1.09 : 2.1) + h),
+        )
         times[i] = time + rand() * 1.9
         positions.needsUpdate = true
       }
@@ -397,15 +407,16 @@ function crowdFlashes(group, glow, rand) {
   }
 }
 
-function pennants(group, solid) {
+function pennants(group, solid, heritage) {
   const flags = new Batch()
   const palette = [0x1ec9b4, 0xef7345, 0x2770ef, 0xe8be49]
   for (let k = 0; k < 48; k++) {
     const a = k * arc
-    if (Math.abs(Math.sin(a)) < 0.23) continue
+    const flank = Math.abs(Math.sin(a))
+    if (heritage ? k !== 0 && (flank < 0.85 || k % 2) : flank < 0.23 || k % 6 === 3) continue
     const end = Math.abs(Math.sin(a)) < 0.259
-    const y = end ? 15.25 : 18.25,
-      r = end ? 89 : 100
+    const y = heritage ? (k === 0 ? 19.1 : 12.87) : end ? 15.25 : 18.25,
+      r = heritage ? (k === 0 ? 87 : 83) : end ? 89 : 100
     const p = (x, h) => at(a, r, y + h, x)
     solid.quad(p(-0.057, 0), p(0.057, 0), p(0.057, 3.15), p(-0.057, 3.15), 0xaabfd8)
     for (let i = 0; i < 6; i++) {
@@ -434,111 +445,37 @@ function pennants(group, solid) {
   }
 }
 
-function wicket(group, end, stumpGeo, stumpTexture, bailGeo) {
-  const wood = new THREE.MeshLambertMaterial({ map: stumpTexture })
-  const lights = new THREE.MeshLambertMaterial({ color: 0xffefc7 })
-  const parts = new THREE.Group()
-  parts.position.z = end * 10.06
-  parts.name = end === 1 ? 'Striker’s wicket' : 'Non-striker’s wicket'
-  group.add(parts)
-  const add = (geometry, material, x, y) => {
-    const obj = new THREE.Mesh(geometry, material)
-    obj.position.set(x, y, 0)
-    obj.castShadow = true
-    parts.add(obj)
-    return obj
-  }
-  const stumps = [-1, 0, 1].map((side) => add(stumpGeo, wood, side * 0.09525, 0))
-  const bails = [-1, 1].map((side) => add(bailGeo, lights, side * 0.047625, 0.716))
-  const clear = () => {
-    wood.emissive.setHex(0)
-    lights.emissive.setHex(0)
-    stumps.forEach((obj) => obj.rotation.set(0, 0, 0))
-    bails.forEach((obj, i) => {
-      obj.rotation.set(0, 0, 0)
-      obj.position.set((i - 0.5) * 0.09525, 0.716, 0)
-    })
-  }
-  const tumble = (elapsed) => {
-    const t = Math.max(elapsed, 0)
-    const flash = Math.max(0, 1 - t * 0.5) * (Math.cos(t * 30) > -0.4 ? 1 : 0.5)
-    wood.emissive.setRGB(flash, 0.013 * flash, 0.006 * flash)
-    lights.emissive.setRGB(2 * flash, 0.08 * flash, 0.02 * flash)
-    stumps[1].rotation.x = end * Math.min(1.54, t * 6)
-    stumps[0].rotation.x = end * Math.min(0.29, t * 3)
-    stumps[0].rotation.z = Math.min(0.15, t * 1.5)
-    for (let i = 0; i < 2; i++) {
-      const obj = bails[i],
-        side = i * 2 - 1,
-        vy = 2.55 + i * 0.69
-      const impact = (vy + Math.sqrt(vy * vy + 2 * 9.81 * 0.7)) / 9.81
-      const post = Math.min(0.34, Math.max(0, t - impact)),
-        airborne = Math.min(t, impact)
-      const spin = airborne + post * 0.4
-      const lift = 0.716 + vy * airborne - 4.905 * airborne * airborne + post * (1.67 - 4.905 * post)
-      obj.position.set(side * (0.047625 + spin * (0.94 - i * 0.18)), lift, end * spin * (1.36 + i * 0.81))
-      const finalRoll = Math.round((24 * (impact + 0.34 * 0.4)) / Math.PI) * Math.PI
-      const roll = post < 0.21 ? 24 * spin : THREE.MathUtils.lerp(24 * spin, finalRoll, (post - 0.21) / 0.13)
-      obj.rotation.set(roll, side * spin * 13, 0)
-    }
-  }
-  return { clear, tumble }
-}
-
-export function createGround(scene, { day = false } = {}) {
+export function createGround(scene, { day = false, venue = 'crescent', pitch = 'balanced' } = {}) {
   const group = new THREE.Group()
-  group.name = 'Crescent Oval'
+  const heritage = venue === 'pavilion'
+  group.name = heritage ? 'Willow Park' : 'Crescent Oval'
   const solid = new Batch(),
     boards = new Batch(),
     rng = randomSource(620)
-  sky(group, day)
-  group.add(turf(day))
-  perimeter(solid, boards)
-  stands(group, solid, boards, rng, day)
-  const glow = floodlights(group, solid, day)
-  const wave = pennants(group, solid)
-  const flash = glow && crowdFlashes(group, glow, rng)
+  const clouds = sky(group, day, heritage)
+  group.add(turf(day, pitch, heritage))
+  perimeter(solid, boards, heritage)
+  const people = new Spectators()
+  if (heritage) willowPark(group, solid, people, rng, day)
+  else stands(group, solid, boards, people, rng, day)
+  const sway = people.animate(group, crowdMap())
+  const glow = floodlights(group, solid, day, heritage)
+  const wave = pennants(group, solid, heritage)
+  const flash = glow && crowdFlashes(group, glow, rng, heritage)
   solid.build(group, 'Terraces, pavilions and canopy')
   boards.build(group, 'LED ribbons', { map: sponsorMap() })
-  const post = new THREE.CylinderGeometry(0.019, 0.019, 0.711, 12).translate(0, 0.3555, 0)
-  const badge = stumpMap()
-  // A turned bail has two narrow spigots resting on the neighbouring stumps.
-  const bail = new THREE.LatheGeometry(
-    [
-      [0, -0.055],
-      [0.005, -0.055],
-      [0.005, -0.027],
-      [0.013, -0.025],
-      [0.013, 0.025],
-      [0.005, 0.027],
-      [0.005, 0.055],
-      [0, 0.055],
-    ].map(([r, y]) => new THREE.Vector2(r, y)),
-    10,
-  ).rotateZ(Math.PI / 2)
-  const ends = [1, -1].map((end) => wicket(group, end, post, badge, bail))
+  const ends = wickets(group)
   scene.add(group)
-  let broken = null,
-    clock = 0,
-    impactTime = 0
   return {
-    update(timeSeconds) {
-      clock = timeSeconds
+    update(clock, elapsedSinceBreakSeconds) {
+      clouds.offset.x = clock * (day ? 0.00019 : 0.000065)
       flash?.(clock)
       wave(clock)
-      if (broken) broken.tumble(clock - impactTime)
+      sway(clock)
+      ends.update(clock, elapsedSinceBreakSeconds)
     },
-    breakWicket(end = 1) {
-      const target = ends[end === -1 ? 1 : 0]
-      if (broken === target) return
-      broken = target
-      impactTime = clock
-      broken.tumble(0)
-    },
-    resetWickets() {
-      broken = null
-      ends.forEach((w) => w.clear())
-    },
+    breakWicket: ends.breakWicket,
+    resetWickets: ends.resetWickets,
     dispose() {
       group.removeFromParent()
       // The two wickets share geometry and maps. The flash and the light

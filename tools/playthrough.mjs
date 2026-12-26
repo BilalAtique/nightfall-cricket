@@ -106,6 +106,8 @@ try {
   await snap('field')
   await tap('close')
   assert.match(await button('field').innerText(), /custom/i)
+  await tap('attack')
+  await tap('choose:8')
   await tap('style:spin')
   await innings(false)
   await snap('summary')

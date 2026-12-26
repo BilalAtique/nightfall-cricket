@@ -29,9 +29,9 @@ function randomSource(seed) {
   }
 }
 
-export function defaultField() {
+export function defaultField(keeperZ = 14.8) {
   return [
-    { x: 0, z: 14.8 }, // keeper
+    { x: 0, z: keeperZ }, // keeper
     { x: 1.35, z: -6.6 }, // bowler in follow-through
     { x: 3.9, z: 15.3 }, // slip
     { x: 25, z: 6 }, // point
@@ -45,11 +45,11 @@ export function defaultField() {
   ]
 }
 
-// Approximate air resistance with a linear decrease in horizontal velocity
-// over each short leg of the delivery. Invert that motion to find pitch time.
-const decel = 0.18
-const flightTime = (d, v) => (2 * d) / (v * (1 + Math.sqrt(1 - (2 * decel * d) / v)))
-const travel = (v, t) => v * t * (1 - (decel * t) / 2)
+// Integrate speed-dependent drag by distance, so two balls with different
+// release speeds lose a similar fraction of their pace over the same pitch.
+const flightTime = (d, v) => Math.expm1(AIR_DRAG * d) / (AIR_DRAG * v)
+const travel = (v, t) => Math.log1p(AIR_DRAG * v * t) / AIR_DRAG
+const velocityAt = (v, t) => v / (1 + AIR_DRAG * v * t)
 
 function bounceHeight(v, t) {
   while (v > 0.2) {
@@ -61,22 +61,78 @@ function bounceHeight(v, t) {
   return BALL
 }
 
-export function makeDelivery({ seed = 1, difficulty = 'club', style, line, length, speed } = {}) {
+// Game calibration, relative to a firm, even pitch with a new ball.
+// Seam movement, grip and loss of pace are independent of swing in flight.
+const surfaces = {
+  balanced: { seam: 1, grip: 1, bounce: 1, retention: 1 },
+  green: { seam: 1.64, grip: 0.81, bounce: 1.12, retention: 1.04 },
+  dry: { seam: 0.72, grip: 1.43, bounce: 0.91, retention: 0.94 },
+}
+
+function bowlingPlan(history, spin, rnd) {
+  const shots = history.slice(-5).filter((x) => x.hit && !x.wicket)
+  const recent = history.slice(-2)
+  if (recent.length === 2 && recent.every((b) => !b.hit && !b.wicket && !b.extra) && rnd() < 0.72) {
+    // Make the batter play after consecutive leaves or misses.
+    return { length: (spin ? 4.8 : 5.6) + 2 * rnd(), line: 0.24 * rnd() - 0.08 }
+  }
+  if (shots.length < 2) return null
+  // Bring in the field by cramping a favourite stroke, rather than
+  // reducing its power just because it scored on a previous ball.
+  const last = shots.at(-1).angle
+  const repeats = shots.filter((x) => Math.abs(x.angle - last) < 0.45).length
+  if (repeats < 2 || rnd() > (repeats >= 3 ? 0.81 : 0.52)) return null
+  if (Math.abs(last) < 0.46 && !spin && rnd() < 0.62)
+    return { length: 0.7 + 2.4 * rnd(), line: -0.18 + rnd() * 0.33 }
+  if (Math.abs(last) < 0.46) return { length: 6.6 + 1.7 * rnd(), line: 0.28 + rnd() * 0.33 }
+  return {
+    length: spin ? 3.4 + 3.5 * rnd() : 4.1 + 4.2 * rnd(),
+    line: last > 0 ? -0.3 + 0.36 * rnd() : 0.32 + 0.41 * rnd(),
+  }
+}
+
+export function makeDelivery({
+  seed = 1,
+  difficulty = 'club',
+  style,
+  line,
+  length,
+  speed,
+  pitch = 'balanced',
+  age = 0,
+  direction,
+  variation,
+  history,
+} = {}) {
   const rnd = randomSource(seed)
+  const plan = randomSource(seed ^ 0x28db9f6c)
+  const surface = surfaces[pitch] ?? surfaces.balanced
+  age = Math.max(0, age)
+  const wear = clamp(age / 120) ** 0.75
   const choice = rnd()
+  const seamShare = pitch === 'green' ? 0.15 : pitch === 'dry' ? -0.14 : 0
   style ??=
     choice < 0.29
       ? 'pace'
       : choice < 0.52
         ? 'swing'
-        : choice < 0.7
+        : choice < 0.7 + seamShare
           ? 'seam'
           : choice < 0.9
             ? 'spin'
             : 'slower'
   const spin = style === 'spin'
-  const sign = rnd() < 0.5 ? -1 : 1
-  const pace = spin ? 76 + rnd() * 17 : style === 'slower' ? 104 + rnd() * 16 : 129 + rnd() * 15
+  const hand = rnd() < 0.5 ? -1 : 1
+  const sign = direction === 1 || direction === -1 ? direction : variation === 'wrong' ? -1 : hand
+  if (spin && !variation && history?.length) {
+    const change = plan()
+    if (change < 0.17) variation = 'topspin'
+    else if (change < 0.32) variation = 'arm'
+  }
+  const top = spin && variation === 'topspin'
+  const arm = spin && variation === 'arm'
+  const cutter = style === 'slower'
+  const pace = spin ? 76 + rnd() * 17 : cutter ? 104 + rnd() * 16 : 129 + rnd() * 15
   const depth = rnd()
   const target = spin
     ? 2.6 + 3.9 * rnd()
@@ -88,51 +144,82 @@ export function makeDelivery({ seed = 1, difficulty = 'club', style, line, lengt
   const width = rnd()
   const channel =
     width < 0.03 ? (sign === 1 ? 0.97 : -0.84) : width < 0.4 ? (rnd() - 0.5) * 0.3 : rnd() * 1.16 - 0.48
-  speed = clamp(speed ?? pace + (difficulty === 'elite' ? 5 : difficulty === 'pro' ? 2 : 0), 65, 160)
-  length = clamp(length ?? target, -1.6, 8.55)
-  line = clamp(line ?? channel, -1.5, 1.5)
+  const response = history && bowlingPlan(history, spin, plan)
+  const effort = difficulty === 'elite' ? 5 : difficulty === 'pro' ? 2 : 0
+  speed = clamp(speed ?? pace + effort + (arm ? 6 : 0), 65, 160)
+  length = clamp(length ?? response?.length ?? target, -1.6, 8.55)
+  line = clamp(line ?? response?.line ?? channel, -1.5, 1.5)
 
   const label =
     {
-      spin: sign === 1 ? 'Leg break' : 'Off break',
+      spin: top
+        ? 'Topspinner'
+        : arm
+          ? 'Arm ball'
+          : variation === 'wrong'
+            ? 'Googly'
+            : sign === 1
+              ? 'Leg break'
+              : 'Off break',
       swing: sign === 1 ? 'Outswing' : 'Inswing',
       pace: 'Fast',
-      seam: 'Seam',
-      slower: 'Slower ball',
+      seam: sign === 1 ? 'Away seamer' : 'In seamer',
+      slower: sign === 1 ? 'Leg cutter' : 'Off cutter',
     }[style] ?? 'Fast'
-  const swing = sign * (style === 'swing' ? 2.5 + rnd() * 2.8 : spin ? -0.62 : 0.36)
-  const turn = sign * (spin ? 0.065 + rnd() * 0.075 : style === 'seam' ? 0.018 + rnd() * 0.045 : 0.005)
+  const curve =
+    style === 'swing'
+      ? (2.5 + rnd() * 2.8) * (1 - 0.62 * wear)
+      : arm
+        ? 0.95
+        : spin
+          ? top
+            ? -0.13
+            : -0.62
+          : 0.36 * (1 - 0.5 * wear)
+  const grip = surface.grip * (1 + 0.14 * wear)
+  const seam = surface.seam * (1 - 0.36 * wear)
+  const deviation = spin
+    ? (0.065 + rnd() * 0.075) * (arm ? 0.06 : top ? 0.16 : grip)
+    : style === 'seam'
+      ? (0.018 + rnd() * 0.045) * seam
+      : cutter
+        ? (0.014 + plan() * 0.033) * grip
+        : 0.005 * seam
+  const spinBounce = top ? 1.2 : arm ? 0.8 : 1
   const restitution = (spin ? 0.53 : 0.56) + 0.09 * rnd()
-  const retention = (spin ? 0.74 : 0.8) + 0.06 * rnd()
+  const retention =
+    ((spin ? 0.74 : 0.8) + 0.06 * rnd()) *
+    surface.retention *
+    (1 - 0.045 * wear) *
+    (arm ? 1.08 : cutter ? 0.96 : 1)
   const pitchDistance = length - RELEASE.z
-
-  // Solve launch elevation while preserving the selected release speed.
+  const gravity = G + (top ? 1.75 : spin && !arm ? 0.48 : cutter ? 0.27 : 0)
+  // Solve the release vector for the chosen speed, pitch distance and
+  // final line. Curvature before the bounce changes the incoming tangent,
+  // seam movement then turns it through a separate angle at the surface.
   let vz = speed / 3.6
-  let vy, bounceTime
-  for (let i = 0; i < 4; i++) {
+  let vy, bounceTime, swing, slope, turn
+  for (let i = 0; i < 6; i++) {
     bounceTime = flightTime(pitchDistance, vz)
-    vy = (BALL - RELEASE.y) / bounceTime + (G * bounceTime) / 2
-    if (i < 3) vz = Math.sqrt((speed / 3.6) ** 2 - vy ** 2)
+    vy = (BALL - RELEASE.y) / bounceTime + (gravity * bounceTime) / 2
+    swing = 0.5 * sign * curve * bounceTime ** 2
+    turn = sign * deviation + (2 * swing) / pitchDistance
+    slope = (line - RELEASE.x - swing - turn * (CONTACT - length)) / (CONTACT - RELEASE.z)
+    if (i < 5) vz = Math.sqrt(((speed / 3.6) ** 2 - vy ** 2) / (1 + slope ** 2))
   }
-  const vz2 = vz * (1 - decel * bounceTime) * retention
-  const vy2 = (G * bounceTime - vy) * restitution
+  const vz2 = velocityAt(vz, bounceTime) * retention
+  const vy2 = (gravity * bounceTime - vy) * restitution * spinBounce * surface.bounce * (1 - 0.065 * wear)
   const timeAtZ = (z) =>
     z < length ? flightTime(z - RELEASE.z, vz) : bounceTime + flightTime(z - length, vz2)
   const contactTime = timeAtZ(CONTACT)
   const wicketTime = timeAtZ(WICKET)
-  const bend = (t) => {
-    const a = Math.min(t, bounceTime)
-    return swing * a * (a / 2 + (t - a) * retention)
-  }
-  // Separate the final line from the path to it. Swing curves in the air,
-  // while seam and spin change horizontal direction only at impact.
-  const slope = (line - RELEASE.x - bend(contactTime) - turn * (CONTACT - length)) / (CONTACT - RELEASE.z)
   function at(t) {
-    t = clamp(t, 0, bounceTime + 1 / decel)
+    t = Math.max(0, t)
     const after = t - bounceTime
     const z = after < 0 ? RELEASE.z + travel(vz, t) : length + travel(vz2, after)
-    const x = RELEASE.x + slope * (z - RELEASE.z) + bend(t) + turn * Math.max(0, z - length)
-    const y = after < 0 ? RELEASE.y + t * (vy - (G * t) / 2) : bounceHeight(vy2, after)
+    const bend = after < 0 ? swing * ((z - RELEASE.z) / pitchDistance) ** 2 : swing + turn * (z - length)
+    const x = RELEASE.x + slope * (z - RELEASE.z) + bend
+    const y = after < 0 ? RELEASE.y + t * (vy - (gravity * t) / 2) : bounceHeight(vy2, after)
     return { x, y: Math.max(BALL, y), z }
   }
   const contact = at(contactTime)
@@ -141,7 +228,7 @@ export function makeDelivery({ seed = 1, difficulty = 'club', style, line, lengt
   const onTarget =
     Math.hypot(Math.max(0, Math.abs(wicket.x) - HALF_WIDTH), Math.max(0, wicket.y - BAILS)) <= BALL
   const suggestedType =
-    contact.y > 0.79 ? (line > 0.21 ? 'cut' : 'pull') : spin && line < 0.24 ? 'sweep' : 'drive'
+    contact.y > 0.79 ? (line > 0.21 ? 'cut' : 'pull') : spin && line < 0.24 && !arm ? 'sweep' : 'drive'
   const lengthLabel =
     length >= 7.1
       ? 'Yorker'
@@ -152,6 +239,7 @@ export function makeDelivery({ seed = 1, difficulty = 'club', style, line, lengt
           : length >= 0.8
             ? 'Short'
             : 'Bouncer'
+  const arrivalSpeed = 3.6 * speedAt(at, contactTime)
   return {
     seed,
     difficulty,
@@ -172,55 +260,121 @@ export function makeDelivery({ seed = 1, difficulty = 'club', style, line, lengt
     suggestedType,
     onTarget,
     wide,
+    pitch,
+    age,
+    wear,
+    variation,
+    direction: sign,
+    release: { ...RELEASE },
+    arrivalSpeed,
+    swing,
+    turn: (Math.atan(slope + turn) - Math.atan(slope + (2 * swing) / pitchDistance)) / RAD,
+    keeperZ: spin ? 11.65 : cutter ? 14.4 : clamp(14.8 + (speed - 135) * 0.105, 13, 18.2),
   }
+}
+
+function speedAt(at, t) {
+  const a = at(t - 0.0001),
+    b = at(t)
+  return 10000 * Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z)
 }
 
 function finish(result, delivery) {
   const { runs, extra, wicket, boundary } = result
-  const label = extra === 'Leg bye' ? runs + (runs === 1 ? ' leg bye' : ' leg byes') : extra
+  const label =
+    extra === 'Wide' && runs > 1
+      ? runs + ' wides'
+      : extra === 'Leg bye' || extra === 'Bye'
+        ? runs + ' ' + extra.toLowerCase() + (runs === 1 ? '' : 's')
+        : extra
   return {
+    passedKeeper: false,
+    review: null,
+    fieldAction: null,
+    throwBounce: null,
+    directHit: false,
+    receiverIndex: -1,
+    collectTime: null,
+    collectPoint: null,
     pad: false,
     padPoint: null,
     padTime: null,
     ...result,
     legal: !delivery.noBall && extra !== 'Wide',
-    runningRuns: boundary || extra === 'Wide' ? 0 : runs,
+    runningRuns: boundary ? 0 : runs - Number(extra === 'Wide'),
     batRuns: extra ? 0 : runs,
     outcome: wicket || label || boundary || (runs === 0 ? 'Dot ball' : runs === 1 ? '1 run' : runs + ' runs'),
   }
 }
 
-function missed(delivery, fielders, timingLabel) {
+// A genuine miss keeps its incoming line, including any late seam or turn.
+// A keeper can move towards it while it travels from the bat to the gloves.
+function missed(delivery, fielders, timingLabel, rnd) {
   const wide = delivery.wide && !delivery.noBall
   const bowled = delivery.onTarget && !wide && !delivery.noBall && !delivery.freeHit
-  const keeperZ = clamp(fielders[0]?.z ?? 14.8, 11.2, 19)
-  const duration = (bowled ? delivery.wicketTime : delivery.timeAtZ(keeperZ)) - delivery.contactTime
+  const keeperZ = clamp(fielders[0]?.z ?? delivery.keeperZ, 11.2, 20)
+  const takenAt = bowled ? delivery.wicketTime : delivery.timeAtZ(keeperZ)
+  const duration = takenAt - delivery.contactTime
   const at = (t) => delivery.at(delivery.contactTime + clamp(t, 0, duration))
-  return finish(
-    {
-      at,
-      duration,
-      runs: wide ? 1 : 0,
-      wicket: bowled ? 'Bowled' : null,
-      extra: wide ? 'Wide' : null,
-      timingLabel,
-      quality: 0,
-      speed: 0,
-      distance: 0,
-      ropeDistance: 0,
-      hit: false,
-      aim: null,
-      edge: false,
-      landedAt: null,
-      boundary: null,
-      throwTime: null,
-      throwEnd: null,
-      fielderIndex: bowled ? -1 : 0,
-      fieldTime: duration,
-      fieldPoint: bowled ? null : at(duration),
-    },
-    delivery,
-  )
+  const point = at(duration)
+  const lateral = Math.abs(point.x - (fielders[0]?.x ?? 0))
+  const reach = 1.08 + 1.75 * duration
+  const over = point.y > 2.42 - 0.34 * clamp(lateral - 0.45)
+  const result = {
+    at,
+    duration,
+    runs: wide ? 1 : 0,
+    wicket: bowled ? 'Bowled' : null,
+    extra: wide ? 'Wide' : null,
+    timingLabel,
+    quality: 0,
+    speed: 0,
+    distance: 0,
+    ropeDistance: 0,
+    hit: false,
+    aim: null,
+    edge: false,
+    landedAt: null,
+    boundary: null,
+    throwTime: null,
+    throwEnd: null,
+    fielderIndex: bowled ? -1 : 0,
+    fieldTime: duration,
+    fieldPoint: bowled ? null : point,
+    fieldAction: bowled ? null : lateral > 0.91 ? 'dive' : 'collect',
+  }
+  if (bowled || (!over && lateral <= reach)) return finish(result, delivery)
+
+  // Carry the actual velocity past the keeper. A ball untouched by the bat
+  // can earn byes or additional wides, never a six or a catch.
+  const before = at(duration - 0.001)
+  const dx = point.x - before.x,
+    dy = point.y - before.y,
+    dz = point.z - before.z
+  const angle = Math.atan2(dx, -dz)
+  const velocity = 1000 * Math.hypot(dx, dy, dz)
+  const elevation = Math.atan2(dy, Math.hypot(dx, dz))
+  const chase = fieldersAtStart(fielders, rnd)
+  if (chase[0]) chase[0].recover = 0.56
+  const track = trace(point, { angle, velocity, elevation }, chase)
+  const boundary = track.boundary ? 'Four' : null
+  Object.assign(result, {
+    at: (t) => (t < duration ? at(t) : track.at(t - duration)),
+    duration: duration + track.fieldTime,
+    fieldTime: duration + track.fieldTime,
+    fieldAction: track.fielderIndex < 0 ? null : 'pickup',
+    fieldPoint: track.fielderIndex < 0 ? null : track.last,
+    fielderIndex: track.fielderIndex,
+    passedKeeper: true,
+    aim: angle,
+    boundary,
+    landedAt: track.landedAt == null ? null : duration + track.landedAt,
+  })
+  if (boundary) {
+    result.runs += 4
+    if (!wide) result.extra = 'Bye'
+  } else if (track.fielderIndex >= 0) return runBetweenWickets(result, delivery, rnd, false, 0.38)
+  return finish(result, delivery)
 }
 
 // Sweep the incoming ball against the two angled shin guards. These
@@ -261,14 +415,31 @@ function offPads(delivery, timing, pad, fielders, timingLabel, rnd) {
   const { point, time, side } = pad
   const attempted = Number.isFinite(timing)
   const { bounce, wicket } = delivery
-  const inLine = point.x >= -HALF_WIDTH && (point.x <= HALF_WIDTH || !attempted)
-  const lbw =
-    !delivery.noBall &&
-    !delivery.freeHit &&
-    bounce.x >= -HALF_WIDTH &&
-    inLine &&
-    Math.abs(wicket.x) <= HALF_WIDTH &&
-    wicket.y <= BAILS
+  const location = (x) => (x < -HALF_WIDTH ? 'Outside leg' : x > HALF_WIDTH ? 'Outside off' : 'In line')
+  const pitching = location(bounce.x)
+  const impact = location(point.x)
+  const wickets = !delivery.onTarget
+    ? 'Missing'
+    : Math.abs(wicket.x) > HALF_WIDTH || wicket.y > BAILS
+      ? 'Clipping'
+      : 'Hitting'
+  const reason = delivery.noBall
+    ? 'No ball'
+    : delivery.freeHit
+      ? 'Free hit'
+      : pitching === 'Outside leg'
+        ? 'Pitched outside leg'
+        : impact === 'Outside leg'
+          ? 'Impact outside leg'
+          : attempted && impact === 'Outside off'
+            ? 'Impact outside off'
+            : wickets === 'Clipping'
+              ? 'Clipping'
+              : wickets === 'Missing'
+                ? 'Missing wickets'
+                : 'LBW'
+  const lbw = reason === 'LBW'
+  const review = { pitching, impact, wickets, reason, out: lbw }
   const angle = clamp(side * 1.8 + rnd() * 0.28 - 0.14, -1.54, 1.54)
   const velocity = (delivery.speed / 3.6) * (0.14 + 0.18 * Math.abs(side))
   const track = trace(
@@ -286,6 +457,8 @@ function offPads(delivery, timing, pad, fielders, timingLabel, rnd) {
     wicket: lbw ? 'LBW' : null,
     extra: null,
     pad: true,
+    review,
+    fieldAction: lbw ? null : 'pickup',
     padTime: time,
     padPoint: point,
     hit: false,
@@ -306,8 +479,7 @@ function offPads(delivery, timing, pad, fielders, timingLabel, rnd) {
   }
   if (!lbw && attempted && track.fielderIndex !== -1) {
     // A deflection takes longer to locate than a deliberate stroke.
-    Object.assign(result, runBetweenWickets({ at, last: track.last, fieldTime: duration }, rnd, false, 0.42))
-    if (result.runs) result.extra = 'Leg bye'
+    return runBetweenWickets(result, delivery, rnd, false, 0.42)
   }
   return finish(result, delivery)
 }
@@ -348,7 +520,11 @@ function batImpact(delivery, timing, aim, loft, type, difficulty, rnd) {
   const reach = clamp((Math.abs(pos.x - 0.06) - 0.5) / 0.5) + clamp((pos.y - 1.35) / 0.6)
   const penalty =
     shotPenalty(type, pos, aim) + 0.22 * reach + (loft && !defend ? loftPenalty(type, pos, aim) : 0)
-  const window = (windows[difficulty] ?? windows.club) * (defend ? 1.3 : 1) * (1 - 0.34 * penalty)
+  // A late change in line leaves less time to align the blade.
+  const move = Math.abs(delivery.turn) * (CONTACT - delivery.length) * RAD
+  const adjustment = 0.08 * clamp((move - 0.12) / 0.56) + 0.04 * clamp(Math.abs(delivery.swing) / 0.38)
+  const window =
+    (windows[difficulty] ?? windows.club) * (defend ? 1.3 : 1) * (1 - 0.34 * penalty - adjustment)
   const error = timing / window
   const off = Math.abs(error)
   if (off > 1 || Math.abs(pos.x - 0.04) > 1.0 || pos.y > 1.96) {
@@ -363,20 +539,26 @@ function batImpact(delivery, timing, aim, loft, type, difficulty, rnd) {
   if (edge) {
     const side = timing > 0 || pos.x > 0.24 ? 1 : -1
     const angle = side * (133 + 47 * rnd()) * RAD
-    const velocity = (delivery.speed / 3.6) * (0.39 + 0.42 * rnd())
+    const velocity = (delivery.arrivalSpeed / 3.6) * (0.52 + 0.43 * rnd())
     return { timingLabel, quality, edge, angle, velocity, elevation: (jitter * 12 + (loft ? 11 : 4)) * RAD }
   }
   const angle = defend
     ? aim * 0.45 + jitter * 0.15
     : aim + error * 0.52 + jitter * (0.026 + 0.21 * (1 - quality))
+  // A glance or ramp behind square redirects incoming pace. It cannot
+  // carry the same power as a front-foot drive through the line.
+  const ramp = clamp((Math.abs(aim) - 1.47) / 1.1)
+  const pace = clamp((delivery.arrivalSpeed - 98) / 520, -0.09, 0.055)
+  const leverage = (1 + pace) * (1 + (loft ? 0.04 : 0)) * (1 - ramp * (loft ? 0.33 : 0.17))
   const power = loft ? 7 + 28 * quality + 2.6 * quality ** 3 : 7 + 29 * quality
   const velocity = defend
     ? 2 + rnd() * 3 + 4 * (1 - quality)
-    : (power + jitter * 1.5) * (type === 'sweep' ? 0.94 : 1)
+    : (power + jitter * 1.5) * leverage * (type === 'sweep' ? 0.96 : 1)
+  // Late lofts catch the base of the blade before it opens.
   const elevation = defend
     ? -18
     : loft
-      ? 33 + 18 * (1 - quality) + 6 * jitter
+      ? 33 + 12 * (1 - quality) + 6 * jitter - clamp((error - 0.08) / 0.6) * 30 - 12 * ramp
       : (type === 'pull' ? 2 : type === 'cut' ? 1 : -0.5) + 5 * jitter + (1 - quality) * 8
   return { timingLabel, quality, edge, angle, velocity, elevation: elevation * RAD }
 }
@@ -385,21 +567,26 @@ function fieldersAtStart(fielders, rnd) {
   return fielders.map(({ x, z }, i) => ({
     x,
     z,
+    recover: 0,
     reaction: i === 0 ? 0.09 : i === 1 ? 0.36 : 0.19 + 0.12 * rnd(),
     reach: (i === 0 ? 1.12 : i === 1 ? 0.66 : 0.84) + rnd() * 0.32,
     pace: 6.9 + 1.3 * rnd(),
   }))
 }
 
-function intercept(fielders, p, t) {
+function intercept(fielders, p, t, airborne) {
   if (p.y > 2.35) return -1
   for (let i = 0; i < fielders.length; ++i) {
     const f = fielders[i]
+    if (t < f.recover) continue
     const moving = Math.max(0, t - f.reaction)
     // Accelerate to a sprint over 1.3 seconds. A fielder reaching above
     // shoulder height cannot also dive horizontally at full stretch.
     const run = f.pace * (moving < 1.3 ? moving ** 2 / 2.6 : moving - 0.65)
-    const radius = run + f.reach * (1 - 0.55 * clamp((p.y - 1.5) / 0.85))
+    const reach = f.reach * clamp(t / f.reaction, 0.48, 1)
+    // Track a high catch at a controlled run rather than a flat sprint.
+    const radius =
+      run * (airborne ? 0.84 : 1) + reach * (airborne ? 0.95 : 1) * (1 - 0.55 * clamp((p.y - 1.5) / 0.85))
     if ((p.x - f.x) ** 2 + (p.z - f.z) ** 2 <= radius ** 2) return i
   }
   return -1
@@ -423,7 +610,7 @@ function extraCarry(y, h, vy) {
 
 // Integrate once per shot so replay and live play can sample the same path
 // at any frame rate. The rope terminates play before a fielder outside it.
-function trace(start, impact, fielders) {
+function trace(start, impact, fielders, delivery) {
   const { angle, elevation, velocity } = impact
   const horizontal = Math.cos(elevation) * velocity
   let vx = Math.sin(angle) * horizontal
@@ -434,6 +621,9 @@ function trace(start, impact, fielders) {
   let boundary = null
   let carry = 0
   let fielderIndex = -1
+  let playedOn = false
+  let fieldAction = null
+  const bounces = new Map()
   let t = 0
   let p = start
   const path = [start]
@@ -455,63 +645,194 @@ function trace(start, impact, fielders) {
       const before = Math.hypot(p.x, p.z)
       fraction = (ROPE - before) / (radius - before)
     }
+    if (delivery && !delivery.freeHit && !delivery.noBall && p.z < WICKET && next.z >= WICKET) {
+      const f = (WICKET - p.z) / (next.z - p.z)
+      const hit = between(p, next, f)
+      if (Math.abs(hit.x) <= HALF_WIDTH + BALL && hit.y <= BAILS + BALL) {
+        fraction = f
+        playedOn = true
+      }
+    }
     if (!rolling && next.y <= BALL) {
       const contact = (p.y - BALL) / (p.y - next.y)
       if (contact <= fraction) {
         landedAt ??= t + STEP * contact
-        vy = -vy * 0.46
+        const landing = { ...between(p, next, contact), y: BALL }
+        bounces.set(path.length - 1, { landing, contact: contact / fraction })
+        const onStrip = Math.abs(landing.x) < 1.52 && Math.abs(landing.z) < WICKET
+        const surface = surfaces[delivery?.pitch] ?? surfaces.balanced
+        vy = -vy * (onStrip ? 0.51 * surface.bounce : 0.46)
         rolling = vy < 0.65
-        vx *= 0.82
-        vz *= 0.82
-        next.y = BALL
+        const retain = onStrip ? 0.86 * surface.retention : 0.82
+        vx *= retain
+        vz *= retain
         if (rolling) vy = 0
+        next.y = BALL + vy * (1 - contact) * STEP
       }
     }
     t += STEP * fraction
     p = fraction < 1 ? between(p, next, fraction) : next
     path.push(p)
+    if (playedOn) break
     if (radius >= ROPE) {
       boundary = landedAt === null ? 'Six' : 'Four'
       if (landedAt === null) carry = extraCarry(p.y, Math.hypot(vx, vz), vy)
       break
     }
-    fielderIndex = intercept(fielders, p, t)
-    if (fielderIndex !== -1 || (rolling && h < 0.01 && !fielders.length)) break
+    fielderIndex = intercept(fielders, p, t, landedAt === null)
+    if (fielderIndex !== -1) {
+      const f = fielders[fielderIndex]
+      const chase = distance(f, p)
+      const closing = ((f.x - p.x) * vx + (f.z - p.z) * vz) / Math.max(0.001, chase * h)
+      const stretched = chase > 0.8 && closing < 0.65 && chase > (t - f.reaction - 0.65) * f.pace + 0.63
+      fieldAction =
+        landedAt === null
+          ? stretched && p.y < 1.2
+            ? 'dive'
+            : 'catch'
+          : chase > 3 && h > 5 && stretched
+            ? 'slide'
+            : 'pickup'
+      break
+    }
+    if (rolling && h < 0.01 && !fielders.length) break
   }
   function at(time) {
     if (time >= t) return { ...p }
     const i = Math.min(Math.floor(Math.max(0, time) / STEP), path.length - 2)
     const segment = i === path.length - 2 ? t - i * STEP : STEP
-    return between(path[i], path[i + 1], clamp((time - i * STEP) / segment))
+    const f = clamp((time - i * STEP) / segment)
+    const bounce = bounces.get(i)
+    if (!bounce) return between(path[i], path[i + 1], f)
+    const { contact, landing } = bounce
+    if (f === contact) return { ...landing }
+    return f < contact
+      ? between(path[i], landing, f / contact)
+      : between(landing, path[i + 1], (f - contact) / (1 - contact))
   }
-  return { at, fieldTime: t, last: p, fielderIndex, boundary, landedAt, carry }
+  return { at, fieldTime: t, last: p, fielderIndex, boundary, landedAt, carry, playedOn, fieldAction }
 }
 
-function runBetweenWickets(track, rnd, defend, hesitation = 0) {
-  const { last: p, fieldTime } = track
+// Flight from a fielder's hand to the wicket. Close work uses an underarm
+// release. Deep returns can skip on the outfield and lose pace on the bounce.
+function returnThrow(base, rnd) {
+  const { at, fieldPoint: p, fieldTime, fielderIndex } = base
   const throwEnd = p.z > 0 ? 1 : -1
   const target = { x: 0, z: throwEnd * WICKET, y: 0.5 }
   const range = distance(p, target)
-  const throwTime = fieldTime + 0.44 + rnd() * 0.25
-  const flight = range / (25 + rnd() * 7) + 0.08
-  const duration = throwTime + flight
-  const first = 2.66 + rnd() * 0.25 + (defend ? 0.55 : hesitation)
-  const turn = 2.85 + rnd() * 0.22
-  const runs = clamp(Math.floor((duration - first) / turn) + 1, 0, 3)
-  const margin = first + runs * turn - duration
-  const wicket = !defend && margin >= 0 && margin < 0.09 && runs < 3 && rnd() < 0.14 ? 'Run out' : null
-  function at(t) {
-    if (t <= fieldTime) return track.at(t)
+  const short = range < 13
+  const recovery = base.fieldAction === 'slide' || base.fieldAction === 'dive' ? 0.24 : 0
+  const throwHeight = short ? 0.76 + 0.41 * rnd() : 1.64 + 0.22 * rnd()
+  const throwTime = fieldTime + recovery + (short ? 0.28 : 0.44) + 0.2 * rnd()
+  const speed = short ? 15 + 5 * rnd() : 27 + 6 * rnd()
+  const skip = range > 34 && rnd() < 0.65
+  const directHit = fielderIndex === (throwEnd === 1 ? 0 : 1) || rnd() < (short ? 0.48 : 0.18)
+  const receiverIndex = directHit ? -1 : throwEnd === 1 ? 0 : 1
+  const collect = directHit ? 0 : 0.11 + 0.08 * rnd()
+  const start = { ...p, y: throwHeight }
+  const glove = directHit ? target : { x: rnd() < 0.5 ? -0.26 : 0.26, y: 0.78, z: target.z }
+  const skid = skip ? { ...between(start, glove, 0.76), y: BALL } : glove
+  const first = Math.max(0.065, distance(start, skid) / speed)
+  const second = skip ? distance(skid, glove) / (speed * 0.79) : 0
+  const throwBounce = skip ? throwTime + first : null
+  const duration = throwTime + first + second + collect
+
+  function arc(from, to, elapsed, flight) {
+    const f = clamp(elapsed / flight)
+    const pos = between(from, to, f)
+    pos.y += (G * flight ** 2 * f * (1 - f)) / 2
+    return pos
+  }
+  function ball(t) {
+    if (t <= fieldTime) return at(t)
     if (t < throwTime) {
       const f = (t - fieldTime) / (throwTime - fieldTime)
-      return { ...p, y: mix(p.y, 1.83, f * f * (3 - 2 * f)) }
+      return between(p, start, f * f * (3 - 2 * f))
     }
-    const f = clamp((t - throwTime) / flight)
-    const ball = between({ ...p, y: 1.83 }, target, f)
-    ball.y += (G * flight ** 2 * f * (1 - f)) / 2
-    return ball
+    if (t >= duration) return { ...target }
+    if (t <= throwTime + first) return arc(start, skid, t - throwTime, first)
+    if (skip && t < throwBounce + second) return arc(skid, glove, t - throwBounce, second)
+    return between(glove, target, clamp(1 - (duration - t) / collect))
   }
-  return { at, duration, throwTime, throwEnd, runs, wicket }
+  return {
+    at: ball,
+    duration,
+    throwTime,
+    throwHeight,
+    throwEnd,
+    throwBounce,
+    directHit,
+    receiverIndex,
+    collectTime: directHit ? null : duration - collect,
+    collectPoint: directHit ? null : glove,
+  }
+}
+
+// Run times are crease crossings, in the same seconds-from-contact clock
+// as the throw. A call changes only the runners, never the fielding result.
+function runBetweenWickets(base, delivery, rnd, defend = false, hesitation = 0) {
+  const field = returnThrow(base, rnd)
+  const { duration } = field
+  const start = 0.28 + 0.09 * rnd() + (defend ? 0.55 : hesitation)
+  const first = start + 2.36 + 0.26 * rnd()
+  const turn = 2.8 + 0.24 * rnd()
+  const arrivals = [first, first + turn, first + turn * 2 + 0.08]
+  const expected = duration + (defend ? -0.1 : rnd() * 0.35 - 0.235)
+  const automatic = arrivals.filter((time) => time < expected).length
+  const wide = base.extra === 'Wide'
+  const bonus = wide ? 1 : 0
+
+  function decide(attempts, runTimes, starts) {
+    const runStart = starts[0]
+    const runMargin = attempts ? duration - runTimes[attempts - 1] : null
+    const out = attempts > 0 && runMargin < 0
+    const completed = attempts - Number(out)
+    const maxRuns = runTimes.filter((time) => time <= duration + 0.46).length
+    const result = finish(
+      {
+        ...base,
+        ...field,
+        runStart,
+        runTimes,
+        runMargin,
+        attempts,
+        maxRuns,
+        runs: completed + bonus,
+        wicket: out ? 'Run out' : null,
+        extra: wide ? 'Wide' : completed && !base.hit ? (base.pad ? 'Leg bye' : 'Bye') : null,
+      },
+      delivery,
+    )
+    const depart = (i) => starts[i] ?? Infinity
+    result.runProgress = (time) => {
+      const count = result.runningRuns + Number(result.wicket === 'Run out')
+      const now = Math.min(time, duration)
+      let i = 0
+      while (i < count && now >= runTimes[i]) i++
+      if (i === count || now <= depart(i)) return i
+      const f = (now - depart(i)) / (runTimes[i] - depart(i))
+      // Accelerate out of the crease and after each turn.
+      return i + (f < 0.18 ? f ** 2 / 0.36 : f - 0.09) / 0.91
+    }
+    result.runWindow = (time = 0) => {
+      let min = 0
+      while (min < attempts && time > depart(min)) min++
+      const wait = Math.max(0, time - depart(attempts))
+      let max = attempts
+      while (max < maxRuns && runTimes[max] + wait <= duration + 0.46) max++
+      return { min, max }
+    }
+    result.callRuns = (count, time = 0) => {
+      const { min, max } = result.runWindow(time)
+      const call = clamp(Math.round(count), min, max)
+      const wait = call > attempts ? Math.max(0, time - depart(attempts)) : 0
+      const times = runTimes.map((arrival, i) => (i < attempts ? arrival : arrival + wait))
+      const departures = starts.map((departure, i) => (i < attempts ? departure : departure + wait))
+      return decide(call, times, departures)
+    }
+    return result
+  }
+  return decide(automatic, arrivals, [start, first, first + turn])
 }
 
 export function resolveShot({
@@ -522,7 +843,7 @@ export function resolveShot({
   type = 'drive',
   seed = delivery.seed,
   difficulty = delivery.difficulty,
-  fielders = defaultField(),
+  fielders = defaultField(delivery.keeperZ),
 }) {
   const rnd = randomSource(seed ^ 0x76fa8972)
   const impact = batImpact(delivery, timing, aim, loft, type, difficulty, rnd)
@@ -530,9 +851,9 @@ export function resolveShot({
     const pad = padContact(delivery, timing)
     return pad
       ? offPads(delivery, timing, pad, fielders, impact.timingLabel, rnd)
-      : missed(delivery, fielders, impact.timingLabel)
+      : missed(delivery, fielders, impact.timingLabel, rnd)
   }
-  const track = trace(delivery.contact, impact, fieldersAtStart(fielders, rnd))
+  const track = trace(delivery.contact, impact, fieldersAtStart(fielders, rnd), delivery)
   const { last, fieldTime, fielderIndex, boundary, landedAt } = track
   const fielded = fielderIndex !== -1
   const ropeDistance = distance(delivery.contact, last)
@@ -541,7 +862,8 @@ export function resolveShot({
     at: track.at,
     duration: fieldTime,
     runs: boundary === 'Six' ? 6 : boundary === 'Four' ? 4 : 0,
-    wicket: caught ? 'Caught' : null,
+    wicket: track.playedOn ? 'Bowled' : caught ? 'Caught' : null,
+    playedOn: track.playedOn,
     extra: null,
     timingLabel: impact.timingLabel,
     quality: impact.quality,
@@ -557,16 +879,17 @@ export function resolveShot({
     throwEnd: null,
     fielderIndex,
     fieldTime,
+    fieldAction: track.fieldAction,
     fieldPoint: fielded ? last : null,
   }
-  if (fielded && !caught) Object.assign(result, runBetweenWickets(track, rnd, type === 'defend'))
+  if (fielded && !caught) return runBetweenWickets(result, delivery, rnd, type === 'defend')
   return finish(result, delivery)
 }
 
 const batting = {
-  club: { target: 8, spread: 0.4, aggression: 0.2, read: 0.73, options: 2, caution: 0.108 },
-  pro: { target: 11, spread: 0.35, aggression: 0.28, read: 0.84, options: 3, caution: 0.052 },
-  elite: { target: 14, spread: 0.285, aggression: 0.37, read: 0.94, options: 5, caution: 0.035 },
+  club: { target: 8, spread: 0.37, aggression: 0.2, read: 0.73, options: 2, caution: 0.108 },
+  pro: { target: 11, spread: 0.325, aggression: 0.28, read: 0.84, options: 3, caution: 0.052 },
+  elite: { target: 14, spread: 0.265, aggression: 0.37, read: 0.94, options: 5, caution: 0.035 },
 }
 
 // Estimate whether a fielder can cut off this line. A loft can beat the
@@ -595,17 +918,25 @@ export function chooseShot({
   seed = delivery.seed,
   requiredRate = null,
   previous = null,
-  fielders = defaultField(),
+  history = [],
+  wickets = 0,
+  fielders = defaultField(delivery.keeperZ),
 }) {
   const rnd = randomSource(seed ^ 0x93678bc1)
   const profile = batting[difficulty] ?? batting.club
   const pressure = clamp((requiredRate ?? profile.target) / profile.target - 1, -1, 1.5)
   const { contact, suggestedType, style, length, line } = delivery
+  const switched =
+    previous &&
+    ((previous.variation && previous.variation !== delivery.variation) ||
+      (previous.direction && previous.direction !== delivery.direction && Math.abs(delivery.turn) > 1))
   const repeat =
+    !switched &&
     previous?.style === style &&
     Math.abs(previous.line - line) < 0.22 &&
     Math.abs(previous.length - length) < 1.5
-  const change = previous && previous.style !== style && (style === 'spin' || style === 'slower')
+  const change =
+    switched || (previous && previous.style !== style && (style === 'spin' || style === 'slower'))
   const yorker = clamp((0.3 - contact.y) / 0.25)
   const challenge =
     1 +
@@ -617,17 +948,24 @@ export function chooseShot({
   if (delivery.wide && rnd() < profile.read) return { timing: null, aim: 0, loft: false, type: 'drive' }
   const misread = rnd() > profile.read + (repeat ? 0.1 : 0)
   const danger = delivery.onTarget ? 0.1 : 0
-  const caution = profile.caution + danger + 0.26 * yorker - 0.25 * pressure - (repeat ? 0.11 : 0)
-  const defend = rnd() < clamp(caution, 0, 0.75)
+  const dots = history.slice(-3).filter((ball) => ball.runs === 0 && !ball.wicket).length
+  const free = delivery.freeHit || delivery.noBall
+  const urgency = (dots >= 2 ? 0.07 : 0) - 0.09 * clamp((wickets - 5) / 4) + (free ? 0.46 : 0)
+  const caution = profile.caution + danger + 0.26 * yorker - 0.25 * pressure - (repeat ? 0.11 : 0) - urgency
+  const defend = rnd() < clamp(repeat ? caution * 0.3 : caution, 0, 0.75)
   const type = defend ? 'defend' : misread ? 'drive' : suggestedType
-  const aggression = profile.aggression + 0.35 * pressure + (repeat ? 0.13 : 0) - 0.25 * yorker
-  const loft = !defend && rnd() < clamp(aggression, 0.03, 0.9)
+  const aggression = profile.aggression + 0.35 * pressure + (repeat ? 0.13 : 0) - 0.25 * yorker + urgency
+  const loft = !defend && rnd() < clamp(repeat && yorker > 0.5 ? aggression * 0.35 : aggression, 0.03, 0.9)
 
   let aim = 0,
     best = -Infinity
-  for (let i = 0; !defend && i < profile.options; i++) {
+  for (let i = 0; !defend && i < profile.options + (repeat ? 2 : 0); i++) {
     const angle =
-      type === 'drive' ? (rnd() - 0.5) * 2.5 + 0.42 * line : (type === 'cut' ? 1 : -1) * (0.5 + 1.2 * rnd())
+      repeat && yorker > 0.5 && Math.abs(line) > 0.25
+        ? Math.sign(line) * (0.35 + rnd() * 1.42)
+        : type === 'drive'
+          ? (rnd() - 0.5) * 2.5 + 0.42 * line
+          : (type === 'cut' ? 1 : -1) * (0.5 + 1.2 * rnd())
     const risk = coverage(fielders, contact, angle, loft)
     const score = rnd() * 0.38 - risk - 2 * (loft ? loftPenalty(type, contact, angle) : 0)
     if (score > best) {
@@ -636,7 +974,13 @@ export function chooseShot({
     }
   }
   const error = Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd())
+  // A batter fooled by a change of pace or by a large break starts late.
+  // This can leave the pads exposed, even with an otherwise sensible shot.
+  const movement = Math.abs(delivery.turn) * (CONTACT - length) * RAD + Math.abs(delivery.swing)
+  const deception = clamp(0.09 + movement + (change ? 0.26 : 0))
+  const lateRead = !repeat && rnd() < deception * (0.045 + 0.18 * (1 - profile.read))
   const timing =
-    (windows[difficulty] ?? windows.club) * (error * profile.spread * challenge - (change ? 0.12 : 0))
+    (windows[difficulty] ?? windows.club) *
+    (error * profile.spread * challenge - (change ? 0.12 : 0) + (lateRead ? 1.24 : 0))
   return { timing, aim, loft, type }
 }

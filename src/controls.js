@@ -1,3 +1,5 @@
+import { profile, styleNames, hasChoice } from './bowling.js'
+import { current } from './match.js'
 import { btn, icon } from './art.js'
 import { score } from './screens.js'
 import { defaultField } from './sim.js'
@@ -20,7 +22,9 @@ export function formation(kind, logs) {
   }
   return field
 }
-const map = (g) => `<div class="radar" id="aim" aria-label="Shot direction"><svg viewBox="0 0 200 200">
+const map = (
+  g,
+) => `<div class="radar ${g.prefs.camera === 'tv' ? 'reverse' : ''}" id="aim" aria-label="Shot direction"><svg viewBox="0 0 200 200">
   <circle cx="100" cy="100" r="96" stroke="#ffffffb3" stroke-width="1.3" fill="#091b2db0"/>
   <path d="M4 100h192M100 4v192" stroke="#ffffff36" stroke-dasharray="3 4"/>
   <circle cx="100" cy="100" r="44" fill="#091d2e66" stroke="#ffffff5c"/>
@@ -33,7 +37,11 @@ const map = (g) => `<div class="radar" id="aim" aria-label="Shot direction"><svg
   <circle cx="100" cy="112" r="6" fill="#c0fa3f"/></svg><label id="zone">Aim</label></div>`
 const meter = `<div id="meter" hidden><div class="track"><div></div><b id="marker"></b></div><span id="call">Time your shot</span></div>`
 export function controls(g, m) {
-  const styles = ['pace', 'swing', 'seam', 'spin', 'slower']
+  const { bowler, fieldTeam } = current(m)
+  const { styles, role, spin } = profile(m.c.home, bowler)
+  const change = hasChoice(m)
+  const movement = ['swing', 'seam'].includes(g.style)
+  const plan = movement ? btn('direction', g.direction === 1 ? 'Away' : 'Into pads', 'swap', 'direction') : ''
   return (
     score(m) +
     `<div id="controls">${
@@ -43,7 +51,9 @@ export function controls(g, m) {
    ${btn('stroke', g.stroke === 'auto' ? 'Auto shot' : g.stroke, 'swap', 'stroke')}
    <div id="swing"><button data-hit="defend">Block</button><button data-hit="loft">${icon('bat')}Loft</button><button data-hit="ground">${icon('bat')}Ground</button></div>
    <div class="prompt" id="start"><span>${g.prefs.guide === 'on' ? 'Tap Ground or Loft in the green zone' : 'Watch the ball and time your shot'}</span>${btn('ready', 'Ready', 'play', 'primary')}</div>`
-        : `<div class="styles">${styles.map((s) => btn('style:' + s, s, null, g.style === s ? 'active' : '')).join('')}</div>
+        : `<div class="styles">
+   ${plan}${styles.map((s) => btn('style:' + s, s === 'spin' && spin ? (bowler === 8 ? 'Leg break' : 'Off break') : styleNames[s], null, g.style === s ? 'active' : '')).join('')}</div>
+   <div class="attackControl">${change ? btn('attack', fieldTeam.players[bowler] + ' · ' + role, 'swap') : '<span>' + role + '</span>'}</div>
    <div id="length"><span>Yorker</span><span>Full</span><span>Good</span><span>Short</span><i id="spot" style="top:${(8.5 - g.length) * 10}%;left:${50 - g.line * 50}%"></i></div>
    <div class="prompt" id="start"><span>Drag the target, then release in green</span>${btn('ready', 'Bowl', 'ball', 'primary')}</div>
    <div class="bowlBtns">${btn('field', g.plan + ' field', 'target')}${btn('release', 'Release', 'ball', 'primary')}</div>`
@@ -55,7 +65,7 @@ export function controls(g, m) {
 }
 export function action(g) {
   const { r, d } = g
-  return `<div class="tracking"><label>${r.hit ? (r.edge ? 'Edge' : g.shot.type) : d.lengthLabel}</label><strong>${Math.round(r.hit ? r.speed : d.speed)}</strong> km/h</div>${btn('skip', 'Skip', 'skip', 'skip')}`
+  return `<div class="tracking"><label>${r.hit ? (r.edge ? 'Edge' : g.shot.type) : d.lengthLabel}</label><strong>${Math.round(r.hit ? r.speed : d.speed)}</strong> km/h</div>${g.running ? '<div class="calls"><button data-do="stay">Wait</button><b id="requested">0</b><button data-do="run">Run +</button></div>' : ''}${btn('skip', 'Skip', 'skip', 'skip')}`
 }
 export function feedback(g, m) {
   const { r, d } = g
@@ -64,13 +74,18 @@ export function feedback(g, m) {
   const stat =
     r.boundary === 'Six' ? Math.round(r.distance) + ' m' : Math.round(r.hit ? r.speed : d.speed) + ' km/h'
   const notes = [
-    r.wicket && g.batting ? r.timingLabel : '',
+    r.runMargin != null && Math.abs(r.runMargin) < 0.45
+      ? Math.round(Math.abs(r.runMargin) * 1000) + ' ms ' + (r.runMargin < 0 ? 'short' : 'safe')
+      : r.wicket && g.batting
+        ? r.timingLabel
+        : '',
+    r.extra === 'Wide' && r.runs > 1 ? r.runs + ' total' : '',
     r.extra === 'No ball' ? r.runs + ' total' : '',
     g.milestone ? g.milestone + ' runs' : '',
     g.batting && r.hit && !r.wicket ? g.shot.type : '',
   ].filter(Boolean)
   return `<div class="result enter"><div class="resultName ${r.wicket ? 'red' : ''}">${big}</div><div class="reason">${label} <i>/</i> ${stat}</div>${notes.length ? `<div class="extra">${notes.join(' / ')}</div>` : ''}</div>
-   <div class="post enter">${btn('replay', 'Replay', 'replay')}${btn('next', m.state === 'live' ? 'Next ball' : m.state === 'interval' ? 'Innings break' : 'Result', 'next', 'primary')}</div>`
+   <div class="post enter">${btn('replay', 'Replay', 'replay')}${r.runMargin != null && Math.abs(r.runMargin) < 0.45 ? btn('creaseCheck', 'Run check', 'target') : ''}${btn('track', r.review ? 'LBW check' : 'Tracking', 'target')}${btn('next', m.state === 'live' ? 'Next ball' : m.state === 'interval' ? 'Innings break' : 'Result', 'next', 'primary')}</div>`
 }
 
 export function tactics(g) {

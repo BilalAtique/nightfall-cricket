@@ -1,3 +1,4 @@
+import { bowlerFor } from './bowling.js'
 export const teams = [
   [
     'Karachi',
@@ -64,6 +65,8 @@ export const defaults = {
   away: 1,
   mode: 'chase',
   day: 'night',
+  venue: 'crescent',
+  pitch: 'balanced',
   overs: 2,
   difficulty: 'club',
   first: 'bat',
@@ -105,7 +108,7 @@ export function current(m) {
     limit: c.overs * 6,
     left: c.overs * 6 - i.balls,
     need: Math.max(0, i.target - i.runs),
-    bowler: 10 - (Math.floor(i.balls / 6) % 5),
+    bowler: bowlerFor(m),
     practice: c.mode === 'nets',
     striker: i.players[i.striker],
     partner: i.players[i.partner],
@@ -123,6 +126,12 @@ export function record(m, r) {
   i.freeHit = r.extra === 'No ball' || (!!i.freeHit && r.legal === false)
   i.log.push({
     pitch: r.pitch,
+    speed: r.deliverySpeed,
+    label: r.deliveryLabel,
+    length: r.deliveryLength,
+    line: r.deliveryLine,
+    style: r.deliveryStyle,
+    fielder: r.fielderIndex,
     legal: r.legal !== false,
     id: i.striker,
     bowler,
@@ -152,7 +161,18 @@ export function record(m, r) {
       const runner = r.wicket === 'Run out' && r.throwEnd === -1
       const end = runner ? 'partner' : 'striker'
       if (r.wicket === 'Run out' && running % 2 === 0) swap()
-      i.players[i[end]].out = r.wicket
+      const dismissed = i.players[i[end]]
+      dismissed.out = r.wicket
+      const field = teams[i.team === c.home ? c.away : c.home]
+      const fielder = r.fielderIndex === 1 ? bowler : r.fielderIndex === bowler ? 1 : r.fielderIndex
+      const name = field.players[bowler]
+      if (r.wicket === 'Caught' && fielder >= 0)
+        dismissed.detail = fielder === bowler ? 'c & b ' + name : 'c ' + field.players[fielder] + ' b ' + name
+      if (r.wicket === 'LBW') dismissed.detail = 'lbw b ' + name
+      if (r.wicket === 'Bowled') dismissed.detail = 'b ' + name
+      if (r.wicket === 'Run out' && fielder >= 0)
+        dismissed.detail = 'Run out (' + field.players[fielder] + ')'
+      i.log.at(-1).dismissed = i[end]
       if (i.wickets < 10) i[end] = i.wickets + 1
     }
   } else if (running % 2 && !practice) swap()
@@ -163,6 +183,7 @@ export function record(m, r) {
 }
 export function changeEnds(m) {
   if (m.state !== 'interval') return
+  delete m.previous
   m.first = m.i
   m.i = inning(m.i.team === m.c.home ? m.c.away : m.c.home, m.first.runs + 1)
   m.state = 'live'
@@ -201,6 +222,11 @@ export function career(m, old = {}) {
 
 export function adjudicate(m, d, r) {
   r.pitch = d.bounce
+  r.deliverySpeed = Math.round(d.speed)
+  r.deliveryLabel = d.label
+  r.deliveryLength = d.length
+  r.deliveryLine = d.line
+  r.deliveryStyle = d.style
   if (d.noBall) {
     r.extra = 'No ball'
     r.legal = false
@@ -209,7 +235,16 @@ export function adjudicate(m, d, r) {
   }
   // Play stops once the target is reached, unless the stroke is a boundary.
   const { need } = current(m)
-  if (need && r.runs >= need && !r.boundary) {
+  if (need === 1 && d.noBall) {
+    Object.assign(r, {
+      runs: 1,
+      batRuns: 0,
+      runningRuns: 0,
+      wicket: null,
+      boundary: null,
+      outcome: 'No ball',
+    })
+  } else if (need && r.runs >= need && !r.boundary) {
     const spare = r.runs - need
     r.runs = need
     r.batRuns = Math.max(0, r.batRuns - spare)

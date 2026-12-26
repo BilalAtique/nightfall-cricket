@@ -1,3 +1,5 @@
+import { cameraFor } from './cameras.js'
+import { scatter, ballMaterial, fieldShadows } from './effects.js'
 import * as T from 'three'
 import { createGround } from './ground.js'
 import { createPlayer } from './players.js'
@@ -8,7 +10,7 @@ const V = T.Vector3,
   clamp = (x) => Math.min(1, Math.max(0, x)),
   mix = (a, b, u) => a + (b - a) * u
 const smooth = (x) => clamp(x) ** 2 * (3 - 2 * clamp(x))
-const tmp = new V()
+
 function place(player, x, z, yaw, action, t, opts) {
   player.root.position.set(x, 0, z)
   player.root.rotation.y = yaw
@@ -28,14 +30,12 @@ function texture() {
   return new T.CanvasTexture(canvas)
 }
 function markers(scene) {
-  const ball = new T.Mesh(
-    new T.SphereGeometry(0.038, 16, 12),
-    new T.MeshStandardMaterial({ color: 0xffffff, emissive: 0x878991 }),
-  )
+  const ball = new T.Mesh(new T.SphereGeometry(0.038, 16, 12), ballMaterial())
   const seam = new T.Mesh(
     new T.TorusGeometry(0.037, 0.002, 4, 32),
-    new T.MeshBasicMaterial({ color: 0x55909b }),
+    new T.MeshBasicMaterial({ color: 0x947a59 }),
   )
+  seam.rotation.x = PI / 2
   ball.add(seam)
   scene.add(ball)
   const halo = new T.Sprite(
@@ -82,10 +82,10 @@ function markers(scene) {
   )
   trail.frustumCulled = false
   scene.add(trail)
-  return { ball, ring, trail, verts }
+  return { ball, ring, trail, verts, halo }
 }
 export class World {
-  constructor(el, day = false) {
+  constructor(el, day = false, venue, pitch) {
     const renderer = (this.renderer = new T.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
@@ -111,8 +111,9 @@ export class World {
     this.scene.add(hemi, key, fill)
     this.hemi = hemi
     this.fill = fill
-    this.lighting(day)
+    this.lighting(day, venue, pitch)
     Object.assign(this, markers(this.scene))
+    this.scatter = scatter(this.scene)
     this.shadowMat = new T.MeshBasicMaterial({
       map: texture(),
       transparent: true,
@@ -120,6 +121,7 @@ export class World {
       opacity: 0.6,
       depthWrite: false,
     })
+    this.fieldShadows = fieldShadows(this.scene, this.shadowMat.map)
     this.shadowGeo = new T.PlaneGeometry(1, 1)
     this.ballShadow = this.shadow(0.22, 0.22)
     this.flight = new T.Line(
@@ -129,17 +131,22 @@ export class World {
     this.flight.frustumCulled = false
     this.scene.add(this.flight)
     this.actors = []
+    this.frustum = new T.Frustum()
+    this.bounds = new T.Sphere(new V(), 3.18)
+    this.mat = new T.Matrix4()
     this.camPos = new V()
     this.look = new V()
     this.autoHeight = 720
     this.slow = 0
     this.resize()
   }
-  lighting(day) {
-    if (this.day === day) return
+  lighting(day, venue = 'crescent', pitch = 'balanced') {
+    if (this.day === day && this.venue === venue && this.pitch === pitch) return
+    this.venue = venue
+    this.pitch = pitch
     this.day = day
     this.ground?.dispose()
-    this.ground = createGround(this.scene, { day })
+    this.ground = createGround(this.scene, { day, venue, pitch })
     this.hemi.color.setHex(day ? 0xe3f1ff : 0xf3f7ff)
     this.hemi.groundColor.setHex(day ? 0xbfc8a7 : 0xc2cbb7)
     this.hemi.intensity = day ? 1.55 : 1.6
@@ -209,6 +216,11 @@ export class World {
     p.root.traverse((x) => {
       if (x.isMesh) x.castShadow = detail === 'high'
     })
+    if (role !== 'bowler' && role !== 'umpire') {
+      p.root.scale.setScalar(1 + 0.039 * Math.sin(n * 20.3 + team.code.charCodeAt(0)))
+    }
+    p.head = p.root.getObjectByName('head')
+    p.detailed = detail === 'high'
     p.key = key
     p.shadow = this.shadow(1.6, 1.15)
     this.actors[index] = p
@@ -219,14 +231,14 @@ export class World {
     const { battingTeam: bat, fieldTeam: field, bowler } = current(m)
     this.striker = this.player(0, 'batter', bat, m.i.striker, 'high')
     this.partner = this.player(1, 'batter', bat, m.i.partner)
-    this.ump = this.player(2, 'umpire', field, 0)
+    this.ump = this.player(2, 'umpire', field, 0, 'high')
     this.field = Array.from({ length: 11 }, (_, i) =>
       this.player(
         3 + i,
         i === 0 ? 'keeper' : i === 1 ? 'bowler' : 'fielder',
         field,
         i === 1 ? bowler : i === bowler ? 1 : i,
-        i === 1 ? 'high' : 'low',
+        i < 2 ? 'high' : 'low',
       ),
     )
     this.reset()
@@ -239,30 +251,40 @@ export class World {
     const { d, r, shot, time, field, batting, replay } = g
     const a = this.striker,
       b = this.partner
-    const willRun = r?.throwTime != null && (r.runningRuns > 0 || r.wicket === 'Run out')
-    if (willRun && after > 0.34) {
-      const total = r.runningRuns + (r.wicket ? 1 : 0)
-      const span = Math.max(0.2, r.duration - 0.34)
-      const progress = clamp((after - 0.34) / Math.min(span, 2.86 * total)) * (total - (r.wicket ? 0.12 : 0))
-      const f = 1 - Math.abs((progress % 2) - 1)
-      const yaw = progress % 2 > 1 ? PI : 0
-      const phase = progress * 6.7
-      place(
-        a,
-        -0.32 - 0.85 * clamp((after - 0.34) * 3),
-        9.3 - 18.6 * f,
-        yaw,
-        progress >= total ? 'idle' : 'run',
-        phase,
-      )
-      place(
-        b,
-        1.85 - 0.62 * clamp((after - 0.34) * 3),
-        -9.3 + 18.6 * f,
-        PI - yaw,
-        progress >= total ? 'idle' : 'run',
-        phase + 0.38,
-      )
+    const willRun = r?.runProgress && (r.runningRuns > 0 || r.wicket === 'Run out')
+    if (willRun && after > r.runStart) {
+      const count = r.runningRuns + Number(r.wicket === 'Run out')
+      const progress = r.runProgress(after)
+      const leg = Math.min(Math.floor(progress), count - 1)
+      const f = progress - leg
+      const direction = leg % 2 ? -1 : 1
+      const leave = leg === 0 ? 0 : 1 - smooth(f / 0.11)
+      const yaw = leg * PI - PI * leave
+      const phase = progress * 6.28
+      const reach = smooth((f - 0.868) / 0.132)
+      const start = smooth((after - r.runStart) / 0.45)
+      const stopped = progress >= count
+      const coast = stopped ? smooth((after - r.runTimes[count - 1]) / 0.37) : 0
+      const groundBat = reach * (1 - coast)
+      for (const [player, side] of [
+        [a, 1],
+        [b, -1],
+      ]) {
+        const span = 8.84 - 1.3 * player.root.scale.z
+        const z = side * direction * (span * (1 - 2 * f) - coast * 1.9)
+        const origin = side === 1 ? 9.3 : -9.48
+        const lane = side === 1 ? -1.56 : 1.62
+        const position = z + (origin - side * span) * (1 - start)
+        place(
+          player,
+          mix(side === 1 ? -0.32 : 1.85, lane, start),
+          position,
+          (side === 1 ? 0 : PI) + yaw + coast * 1.91,
+          coast === 1 ? 'idle' : 'run',
+          phase + (side === 1 ? 0 : 0.38),
+          { groundBat },
+        )
+      }
     } else {
       const swing = shot && shot.timing != null
       const offset = (r || g.pending)?.hit ? 0 : shot?.timing || 0
@@ -275,7 +297,11 @@ export class World {
         : clamp(t)
       place(a, -0.32, 9.3, 0, pose, pose === 'shot' ? swingTime : clock, {
         ...shot,
-        contact: { x: d.contact.x + 0.32, y: d.contact.y, z: -0.65 },
+        contact: {
+          x: (d.contact.x + 0.32) / a.root.scale.x,
+          y: d.contact.y / a.root.scale.y,
+          z: -0.65 / a.root.scale.z,
+        },
       })
       place(b, 1.85, -9.48, PI + 0.16, 'idle', clock)
     }
@@ -297,17 +323,20 @@ export class World {
       player.root.visible = player.shadow.visible = !(
         keeper &&
         batting &&
+        g.prefs.camera !== 'tv' &&
         !replay &&
-        (after < 0.33 || !r?.hit)
+        (after < 0.22 || !(r?.hit || r?.pad || r?.passedKeeper))
       )
       if (bowler && time < 0.4) {
-        if (g.phase === 'setup') {
-          place(player, 0.8, -8.95 + time * 5.2, PI, 'idle', clock)
+        const spin = d.style === 'spin'
+        const pace = spin ? 2.55 : 5.2
+        if (g.phase === 'setup' || g.phase === 'intro') {
+          place(player, 0.8, -8.95 + time * pace, PI, 'idle', clock)
           return
         }
         const progress = 0.72 + time / 0.81
         const step = clamp(time / 0.4)
-        const shift = time < 0 ? time * 5.2 : step * 2.35
+        const shift = time < 0 ? time * pace : step * 2.35
         place(
           player,
           0.8 + step * 0.55,
@@ -315,7 +344,7 @@ export class World {
           PI,
           progress < 0 || time > 0.227 ? 'run' : 'bowl',
           progress < 0 || time > 0.227 ? time * 2.36 : progress,
-          { runPhase: time * 2.36 },
+          { runPhase: time * 2.36, spin },
         )
         return
       }
@@ -331,10 +360,17 @@ export class World {
           len = Math.hypot(dx, dz) || 0.01
         const delay = keeper ? 0.02 : Math.min(0.26, r.fieldTime * 0.3)
         const moving = Math.max(0, after - delay)
-        const stretch = take ? Math.max(0, len - 0.65) : Math.min(len * 0.36, Math.max(0, (31 - len) * 0.5))
-        const dist = take
-          ? stretch * clamp(moving / Math.max(0.01, r.fieldTime - delay))
+        const stretch = take
+          ? len - 0.63 * player.root.scale.z
+          : Math.min(len * 0.36, Math.max(0, (31 - len) * 0.5))
+        let dist = take
+          ? (stretch * (moving < 0.98 ? moving ** 2 / 1.96 : moving - 0.49)) /
+            Math.max(
+              0.00001,
+              r.fieldTime - delay < 0.98 ? (r.fieldTime - delay) ** 2 / 1.96 : r.fieldTime - delay - 0.49,
+            )
           : Math.min(stretch, 5.2 * moving)
+        if (take && after >= r.fieldTime) dist = stretch
         x += (dist * dx) / len
         z += (dist * dz) / len
         if (dist > 0 && dist < stretch) {
@@ -346,13 +382,47 @@ export class World {
           yaw = Math.atan2(-dx, -dz)
           action = 'catch'
           t = clamp((after - r.fieldTime + 0.24) / 0.4)
-          opts = { height: take.y - 0.45 }
+          opts = {
+            height: take.y / player.root.scale.y - 0.45,
+            throwHeight: (r.throwHeight ?? 1.74) / player.root.scale.y,
+            fieldAction: r.fieldAction,
+          }
+          if (r.throwTime && after > r.fieldTime) {
+            const a = smooth((after - r.fieldTime) / (r.throwTime - r.fieldTime))
+            const angle = Math.atan2(take.x, take.z - 10 * r.throwEnd)
+            const s = player.root.scale.x
+            x = mix(x, take.x - s * (0.2 * Math.cos(angle) - 0.57 * Math.sin(angle)), a)
+            z = mix(z, take.z + s * (0.2 * Math.sin(angle) + 0.57 * Math.cos(angle)), a)
+          }
           if (r.throwTime && after > r.fieldTime + 0.04) {
             action = 'throw'
             yaw = Math.atan2(x, z - 10 * r.throwEnd)
-            t = clamp(((after - r.fieldTime - 0.04) / (r.throwTime - r.fieldTime - 0.04)) * 0.61)
+            t =
+              after > r.throwTime
+                ? 0.61 + 0.39 * smooth((after - r.throwTime) / 0.39)
+                : 0.61 * clamp((after - r.fieldTime - 0.04) / (r.throwTime - r.fieldTime - 0.04))
           }
         }
+        if (r.receiverIndex === j && r.throwTime != null) {
+          const targetZ = 10.06 * r.throwEnd
+          const distance = Math.hypot(field[j].x, field[j].z - targetZ)
+          const progress = clamp(
+            (after - 0.15) / Math.min(Math.max(0.1, r.duration - 0.33), 0.26 + distance / 5.4),
+          )
+          const facing = Math.atan2(-landing.x, targetZ - landing.z)
+          const over = r.collectPoint
+          x = mix(field[j].x, over.x + 0.63 * Math.sin(facing), progress)
+          z = mix(field[j].z, targetZ + 0.63 * Math.cos(facing), progress)
+          yaw = progress < 1 ? Math.atan2(field[j].x, field[j].z - targetZ) : facing
+          action = progress < 1 ? 'run' : 'ready'
+          t = after * 2.6
+          if (after > r.duration - 0.41) {
+            action = 'catch'
+            t = clamp((after - r.collectTime + 0.24) / 0.4)
+            opts = { height: 0.33 - 0.24 * smooth((after - r.collectTime) / (r.duration - r.collectTime)) }
+          }
+        }
+        if (action === 'throw' && after > r.throwTime + 0.53) action = 'idle'
         if (r.wicket && after > r.duration + 0.09) {
           action = 'celebrate'
           t = clamp((after - r.duration - 0.09) * 1.5)
@@ -365,98 +435,35 @@ export class World {
     const r = g.r
     if (g.milestone) return 'salute'
     if (r.wicket && r.wicket !== 'Bowled') return 'dismiss'
-    if (r.extra) return { Wide: 'wide', 'No ball': 'noBall', 'Leg bye': 'legBye' }[r.extra]
+    if (r.extra) return { Bye: 'bye', Wide: 'wide', 'No ball': 'noBall', 'Leg bye': 'legBye' }[r.extra]
     return r.boundary?.toLowerCase()
   }
-  view(g, u, pos, dt) {
-    const { batting, replay, r } = g
-    const high = g.prefs.camera === 'wide'
-    let fov = batting ? (high ? 38 : 41) : 32
-    const from = this.camPos,
-      to = this.look
-    if (batting) {
-      from.set(0.48, high ? 4.2 : 2.49, high ? 19 : 16.3)
-      to.set(0.05, high ? 0.5 : 0.9, 0)
-    } else {
-      const runup = smooth((g.time + 1.42) / 1.46)
-      from.set(mix(2.4, -1.1, runup), mix(3.4, 4.05, runup), mix(-25.4, -19.8, runup))
-      to.set(0.15, 0.93, 4.6)
-      fov = mix(36, 32, runup)
-    }
-    if (replay) {
-      const q = clamp((g.time + 0.26) / 1.2)
-      from.set(4.8 - q * 0.77, 1.37, 6.3 + q * 2.5)
-      to.set(0, 0.79, 8.62)
-      fov = 35
-      if (g.angle === 'end') {
-        from.set(0.12, 2.74, -14.5)
-        to.set(0, 1.12, 8.8)
-        fov = 14.5
-      }
-      if (g.angle === 'aerial') {
-        from.set(0, 21, 3)
-        to.set(0, 0, 2)
-        fov = 66
-      }
-    }
-    if ((r?.hit || r?.pad) && u > 0.135) {
-      const f = smooth((u - 0.135) / (replay ? 0.81 : 0.49))
-      const dx = Math.sin(r.aim),
-        dz = -Math.cos(r.aim)
-      const dist = Math.hypot(pos.x, pos.z - 8.65)
-      const side = replay ? -1 : 1
-      const travel = dist * 0.64
-      const scale = clamp(dist / 30)
-      const lift = clamp(pos.y / 12)
-      const offset = (replay ? 18 : 9) * side
-      from.lerp(
-        tmp.set(
-          dx * (travel - 6) - dz * offset,
-          4 + scale * 7 + lift * 6,
-          8.65 + dz * (travel - 6) + dx * offset,
-        ),
-        f,
-      )
-      to.lerp(tmp.set(pos.x, Math.max(pos.y * 0.8, 0.9), pos.z), f)
-      fov = mix(fov, 33 + lift * 7, f)
-    }
-    if (replay && g.angle === 'aerial' && u > 0) {
-      const x = pos.x,
-        z = pos.z
-      const f = smooth(u / 0.64)
-      const focus = mix(2, z * 0.74, f)
-      from.set(x * 0.74 * f, 21 + smooth(u * 0.56) * 28, focus + 1)
-      to.set(x * 0.74 * f, 0, focus)
-      fov = 66
-    }
+  view(g, u, pos) {
     const cam = this.camera
-    const signal = g.phase === 'result' && this.signal(g)
-    if (signal) {
-      const pan = smooth((u - r.duration - 0.25) / 2)
-      if (signal === 'salute') {
-        from.set(3 + pan * 0.45, 1.42, 6.5 + pan * 0.45)
-        to.set(0.39, 1.28, 9.4)
-      } else {
-        from.set(-1.43 + pan * 0.78, 1.22, -7.72 - pan * 0.28)
-        to.set(0.44, 1.08, -11.7)
-      }
-      fov = 39
-    }
-    if (!signal && g.angle !== 'aerial' && u > 0.15 && (r?.hit || r?.pad) && dt > 0) {
-      const factor = 1 - Math.exp(-dt * 10)
-      cam.position.lerp(from, factor)
-    } else cam.position.copy(from)
-    cam.lookAt(to)
-    cam.fov = fov
+    cam.fov = cameraFor(
+      g,
+      u,
+      pos,
+      g.phase === 'result' && this.signal(g),
+      this.camPos,
+      this.look,
+      this.striker.head,
+    )
+    cam.position.copy(this.camPos)
+    cam.lookAt(this.look)
     cam.updateProjectionMatrix()
   }
-  render(g, dt, clock) {
+  render(g, _dt, clock) {
+    if (g.replay) clock = g.time + 2
     const { d, r, time, batting, replay } = g
     const u = time - d.contactTime
     this.players(g, u, clock)
-    const sightline = replay && g.angle === 'end' && u < 0.6
+    const helmet = batting && !replay && g.phase !== 'intro' && g.prefs.camera === 'helmet' && u < 0.105
+    this.striker.head.visible = !helmet
+    const sightline = replay && g.angle === 'end' && u < 0.6 && !g.check
     this.ump.root.visible = this.ump.shadow.visible = !sightline
     this.partner.root.visible = this.partner.shadow.visible = true
+    this.striker.root.visible = this.striker.shadow.visible = true
     // Keep the broadcast close-up clear even on a return catch or a custom field.
     const closeUp = g.phase === 'result' && this.signal(g)
     if (closeUp) {
@@ -469,25 +476,42 @@ export class World {
     } else if (sightline) {
       this.field[1].root.visible = this.field[1].shadow.visible = false
     }
+    if (g.phase === 'intro' && g.intro > 2.28)
+      this.field[0].root.visible = this.field[0].shadow.visible = false
     const { ball, ballShadow, ring, trail } = this
     const at = (t) => (r && t >= d.contactTime ? r.at(t - d.contactTime) : d.at(t))
     if (time < 0) this.field[1].hand.getWorldPosition(ball.position)
+    else if (r?.throwTime && u > r.fieldTime && u < r.throwTime)
+      this.field[r.fielderIndex].hand.getWorldPosition(ball.position)
     else ball.position.copy(at(time))
+    if (r?.wicket === 'Bowled' && u > r.duration) {
+      const elapsed = Math.min(u - r.duration, 1.45)
+      const edge = Math.sign(ball.position.x || d.line || 1)
+      ball.position.x += edge * 1.45 * (1 - Math.exp(-2.18 * elapsed))
+      ball.position.z += 1.86 * (1 - Math.exp(-1.94 * elapsed))
+      ball.position.y = Math.max(0.037, ball.position.y + elapsed * (0.66 - 4.905 * elapsed))
+    }
     const pos = ball.position
-    this.view(g, u, pos, dt)
+    this.view(g, u, pos)
+    this.scatter(d, time)
     ball.visible =
-      !(g.phase === 'result' && this.signal(g)) &&
+      !(g.phase === 'result' && (this.signal(g) || r?.throwTime)) &&
       !(r?.fielderIndex >= 0 && !r.throwTime && u > r.fieldTime + 0.03)
-    ball.rotation.set(time * 22, time * 7, 0.52)
-    ball.scale.setScalar(Math.max(1, pos.distanceTo(this.camera.position) * 0.097))
+    const rev = d.style === 'spin' ? 2 * Math.PI * 23 : 2 * Math.PI * 12
+    ball.rotation.set(time * rev * (u > 0 ? 0.56 : 1), 0.34 * d.direction, 0.45)
+    const magnification = Math.tan((this.camera.fov * PI) / 360)
+    const minimum = g.replay ? 0.178 : 0.244
+    ball.scale.setScalar(Math.max(1, pos.distanceTo(this.camera.position) * magnification * minimum))
+    this.halo.material.opacity = g.replay ? 0.16 : time < 0 ? 0.12 : 0.47
     ballShadow.visible = ball.visible && pos.y < 7
     ballShadow.position.set(pos.x, 0.028, pos.z)
     const size = 0.16 + Math.min(pos.y, 3) * 0.08
     ballShadow.scale.set(size, size, 1)
-    ring.visible = !replay && time < d.bounceTime && (!batting || g.prefs.guide === 'on')
+    ring.visible =
+      g.phase !== 'intro' && !replay && time < d.bounceTime && (!batting || g.prefs.guide === 'on')
     ring.position.set(d.bounce.x, 0.025, d.bounce.z)
     ring.scale.setScalar(1 + 0.08 * Math.sin(clock * 7))
-    trail.visible = time > 0 && ball.visible && (!r || u < r.duration)
+    trail.visible = (!replay || g.angle === 'aerial') && time > 0 && ball.visible && (!r || u < r.duration)
     if (trail.visible) {
       for (let i = 0; i < 14; i++) {
         const p = at(Math.max(0, time - i * (u > 0 ? 0.007 : 0.0038)))
@@ -495,7 +519,7 @@ export class World {
       }
       trail.geometry.attributes.position.needsUpdate = true
     }
-    this.flight.visible = replay && g.angle !== 'side'
+    this.flight.visible = replay && ['aerial', 'end'].includes(g.angle)
     if (this.flight.visible) {
       const path = this.flight.geometry.attributes.position
       const duration = Math.min(time, d.contactTime + r.fieldTime)
@@ -505,11 +529,31 @@ export class World {
       }
       path.needsUpdate = true
     }
-    if (!this.broken && r?.wicket && u >= r.duration && (r.wicket === 'Bowled' || r.wicket === 'Run out')) {
-      this.ground.breakWicket(r.throwEnd || 1)
+    const runChance = r?.attempts > 0 && r.throwTime != null && r.runMargin != null && r.runMargin < 0.45
+    if (
+      !this.broken &&
+      r &&
+      u + 1e-7 >= r.duration &&
+      (r.wicket === 'Bowled' || r.wicket === 'Run out' || runChance)
+    ) {
+      this.ground.breakWicket(r.throwEnd || 1, r.at(r.duration).x, !!r.throwTime)
       this.broken = true
     }
-    this.ground.update(clock)
+    this.ground.update(clock, this.broken ? Math.max(0, u - r.duration) : undefined)
+    // A player outside the view can still cast a visible shadow. Cull only
+    // after allowing for a stretched dive and the longest projected shadow.
+    this.camera.updateMatrixWorld()
+    this.mat.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+    this.frustum.setFromProjectionMatrix(this.mat)
+    for (const player of this.actors) {
+      if (!player.root.visible) continue
+      this.bounds.center.copy(player.root.position)
+      this.bounds.center.y = 1
+      if (!this.frustum.intersectsSphere(this.bounds)) {
+        player.root.visible = player.shadow.visible = false
+      }
+    }
+    this.fieldShadows(this.actors, this.day, this.renderer.shadowMap.enabled)
     this.renderer.render(this.scene, this.camera)
   }
 }

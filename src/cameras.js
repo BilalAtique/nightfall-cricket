@@ -1,0 +1,140 @@
+import { Vector3 } from 'three'
+const clamp = (x) => Math.min(1, Math.max(0, x))
+const smooth = (x) => clamp(x) ** 2 * (3 - 2 * clamp(x))
+const mix = (a, b, u) => a + (b - a) * u
+const target = new Vector3()
+
+// Field cameras occupy fixed positions around the rope. Pan to the play,
+// widen on a long throw and cut to the crease in a close race. The camera
+// depends only on delivery time so a paused replay can be scrubbed backwards.
+export function cameraFor(g, u, pos, signal, from, to, head) {
+  const { batting, replay, r, angle, prefs } = g
+  const high = prefs.camera === 'wide'
+  const endOn = prefs.camera === 'tv'
+  if (g.phase === 'intro') {
+    if (g.intro < 2.28) {
+      const arc = 1.06 - (0.48 * g.intro) / 2.28
+      from.set(46 * Math.sin(arc), 31 - 4.7 * g.intro, 46 * Math.cos(arc))
+      to.set(0, 2.1, -5)
+      return 39 - g.intro * 2.4
+    }
+    const t = g.intro - 2.28
+    from.set(2.93 - 0.18 * t, 1.32, 6.67 - 0.28 * t)
+    to.set(0.43, 1.28, 9.07)
+    return 27
+  }
+  let fov = 41
+  if (replay) {
+    const q = clamp((g.time + 0.26) / 1.2)
+    if (angle === 'end') {
+      from.set(0.12, 2.74, -14.5)
+      to.set(0, 1.12, 8.8)
+      fov = 14.5
+    } else if (angle === 'crease') {
+      from.set(1.7, 0.45, 11.19)
+      to.set(0.05, 0.77, 9.05)
+      fov = 48
+    } else if (angle === 'aerial') {
+      const f = smooth(u / 0.64)
+      const focus = mix(2, pos.z * 0.83, f)
+      from.set(pos.x * 0.83 * f, 21 + smooth(u * 0.56) * 28, focus + 1)
+      to.set(pos.x * 0.83 * f, 0, focus)
+      return 66
+    } else {
+      from.set(4.8 - q * 0.77, 1.37, 6.3 + q * 2.5)
+      to.set(0, 0.79, 8.62)
+      fov = 35
+    }
+  } else if (batting && prefs.camera === 'helmet' && u < 0.105) {
+    // Hold the horizon during the run-up. Pick up the drop in the last
+    // metres without rotating behind the striker as the ball passes.
+    const lean = smooth((u + 0.28) / 0.36)
+    const follow = smooth((u + 0.22) / 0.235)
+    const ball = g.d.at(Math.max(0, Math.min(g.time, g.d.contactTime)))
+    head.getWorldPosition(from)
+    from.y += 0.072
+    from.z -= 0.126
+    const dx = ball.x - from.x,
+      dz = from.z - ball.z
+    const pitch = Math.min(1.18, Math.atan2(from.y - ball.y, Math.max(0.53, dz)))
+    const focus = lean * 0.56 + follow * 0.41
+    to.set(
+      from.x + (dx * focus) / Math.max(0.52, dz),
+      from.y - Math.tan(mix(0.073, pitch, focus)),
+      from.z - 1,
+    )
+    fov = 62 + follow * 10
+  } else if (batting && !endOn) {
+    from.set(high ? 0.38 : 1.12, high ? 4.32 : 2.53, high ? 20.2 : 17.24)
+    to.set(0.03, high ? -0.15 : 0.45, 0.3)
+    fov = high ? 38 : 39.8
+  } else {
+    const push = smooth((g.time + 1.42) / 1.86)
+    from.set(mix(1.48, -0.45, push), mix(7.6, 7.26, push), -39.8)
+    to.set(0.05, mix(-0.92, 0.36, push), mix(-1, 4.7, push))
+    fov = mix(18.9, 10.2, push)
+  }
+  if (!r) return fov
+  if (signal) {
+    const pan = smooth((u - r.duration - 0.25) / 2)
+    if (signal === 'salute') {
+      from.set(3 + pan * 0.45, 1.42, 6.5 + pan * 0.45)
+      to.set(0.39, 1.28, 9.4)
+    } else {
+      from.set(-1.43 + pan * 0.78, 1.22, -7.72 - pan * 0.28)
+      to.set(0.44, 1.08, -11.7)
+    }
+    return 39
+  }
+  // Hold the side-on view for a close look at the bails on a replay.
+  if (r.wicket === 'Bowled' && u > (replay ? 0.32 : 0.13)) {
+    const pan = smooth((u - 0.15) / 2)
+    from.set(3.25 - pan * 0.62, 0.61, 10.87 - pan * 0.45)
+    to.set(-0.46, 0.68, 9.76)
+    return 39
+  }
+  if (!r.hit && !r.pad && !r.passedKeeper) {
+    if (g.phase === 'result' || (!replay && batting && prefs.camera === 'helmet' && u >= 0.105)) {
+      from.set(4.6, 1.12, 11.94)
+      to.set(-0.84, 1.03, 9.57)
+      return 31
+    }
+    return fov
+  }
+  const cut = replay
+    ? angle === 'crease'
+      ? 0.51
+      : 0.36
+    : prefs.camera === 'helmet' && batting
+      ? 0.105
+      : 0.225
+  const end = r.throwEnd
+  const close = r.throwTime != null && (r.wicket === 'Run out' || (r.attempts && r.runMargin < 0.42))
+  const finish = g.check || (end && u >= Math.max(r.throwTime, r.duration - (close ? 0.72 : 0.48)))
+  if (finish) {
+    // Looking square along the popping crease makes a tight finish legible.
+    const left = (r.attempts % 2 === 1) === (end === -1)
+    from.set((left ? -1 : 1) * (close ? 9.8 : 14), close ? 1.38 : 2.24, end * 8.84)
+    to.set(0, 0.87, end * (close ? 9.28 : 9.74))
+    return close ? 21 : 22
+  }
+  if (u < cut || (r.fieldTime < 0.25 && r.throwTime == null)) return fov
+  const dir = r.aim ?? Math.PI
+  const dx = Math.sin(dir),
+    dz = -Math.cos(dir)
+  const side = (replay ? -1 : 1) * (dx < 0 ? -1 : 1)
+  const tower = replay ? 0.85 : 0.56
+  const lateral = Math.sqrt(1 - tower * tower) * side
+  const range = Math.max(0, Math.hypot(pos.x, pos.z - 8.65))
+  const dist = Math.min(1, range / 35)
+  from.set(66 * (dx * tower - dz * lateral), replay ? 4.6 : 13.5, 66 * (dz * tower + dx * lateral))
+  const aim = r.at(Math.min(r.duration, Math.max(0, u + 0.087)))
+  to.set(aim.x, Math.max(1.06, aim.y * 0.94), aim.z)
+  // Preserve a strip of turf in the frame at the top of a towering drive.
+  const lift = clamp((pos.y - 3) / 13)
+  const gather = r.fielderIndex >= 0 ? smooth((u - r.fieldTime + 0.74) / 0.74) : 0
+  const throwing = r.throwTime == null ? 0 : smooth((u - r.throwTime + 0.32) / 0.46)
+  if (gather > 0) to.lerp(target.set(pos.x, Math.max(0.88, pos.y * 0.85), pos.z), gather * (1 - throwing))
+  const width = mix(mix(10.5 + dist * 1.9 + lift * 12.5, 5.7, gather), 13.6, throwing)
+  return (2 * Math.atan(width / (2 * from.distanceTo(to))) * 180) / Math.PI
+}

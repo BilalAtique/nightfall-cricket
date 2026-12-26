@@ -130,7 +130,7 @@ test('a slip can take a thin edge before the first bounce', () => {
 
 test('pickup, throw and completed runs follow the same flight clock', () => {
   const two = shot(2, 0, 0)
-  const runout = shot(0, 0, 0, true)
+  const runout = shot(13, 0, 0, true)
   assert.equal(two.runs, 2)
   assert.equal(two.wicket, null)
   assert.equal(runout.wicket, 'Run out')
@@ -138,7 +138,7 @@ test('pickup, throw and completed runs follow the same flight clock', () => {
   for (const r of [two, runout]) {
     assert.ok(r.landedAt < r.fieldTime && r.fieldTime < r.throwTime && r.throwTime < r.duration)
     assert.deepEqual(r.at(r.fieldTime), r.fieldPoint)
-    near(r.at(r.throwTime).y, 1.83)
+    near(r.at(r.throwTime).y, r.throwHeight)
     near(r.at(r.duration).x, 0)
     near(r.at(r.duration).z, r.throwEnd * 10.06)
   }
@@ -324,7 +324,7 @@ test('free hits and no-balls suppress LBW, bowled and catches but allow run-outs
     const caught = take(8, 0.12)
     assert.equal(caught.wicket, null)
     assert.ok(caught.throwTime > caught.fieldTime)
-    const runout = take(0, 0, true)
+    const runout = take(13, 0, true)
     assert.equal(runout.wicket, 'Run out')
     assert.equal(runout.runningRuns, 1)
     const six = take(1, 0, true)
@@ -338,4 +338,190 @@ test('free hits and no-balls suppress LBW, bowled and catches but allow run-outs
     assert.equal(missed.runs, key === 'noBall' ? 0 : 1)
     assert.equal(missed.runningRuns, 0)
   }
+})
+
+test('drag preserves the selected release vector and reduces speed before contact', () => {
+  for (const style of ['pace', 'spin', 'swing', 'seam', 'slower']) {
+    for (const length of [-1.6, 4.5, 8.55]) {
+      const d = makeDelivery({ style, length, line: 0.87 })
+      const speed = (time) => {
+        const p = d.at(time)
+        const q = d.at(time + 0.00001)
+        return Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) * 360000
+      }
+      assert.deepEqual(d.release, ground)
+      near(speed(0), d.speed, 0.01)
+      near(speed(d.contactTime), d.arrivalSpeed, 0.01)
+      assert.ok(d.arrivalSpeed < d.speed)
+      for (const z of [d.length, 8.65, 10.06, 16, 19]) near(d.at(d.timeAtZ(z)).z, z)
+    }
+  }
+})
+
+test('green wickets aid seam, dry surfaces grip spin and the old ball loses polish', () => {
+  const delivery = (style, pitch, age = 0) => makeDelivery({ ...stock, style, pitch, age })
+  const green = delivery('seam', 'green')
+  const firm = delivery('seam', 'balanced')
+  const dry = delivery('seam', 'dry')
+  assert.ok(green.arrivalSpeed > firm.arrivalSpeed && firm.arrivalSpeed > dry.arrivalSpeed)
+  assert.ok(green.contact.y > firm.contact.y && firm.contact.y > dry.contact.y)
+  assert.ok(Math.abs(green.turn) > Math.abs(firm.turn) * 1.3)
+  assert.ok(Math.abs(delivery('spin', 'dry').turn) > Math.abs(delivery('spin', 'green').turn) * 1.4)
+  assert.ok(Math.abs(delivery('swing', 'green', 120).swing) < Math.abs(delivery('swing', 'green').swing) / 2)
+  assert.ok(Math.abs(delivery('seam', 'green', 120).turn) < Math.abs(green.turn))
+  assert.equal(delivery('spin', 'dry', 500).wear, 1)
+  assert.equal(delivery('pace', 'balanced', -1).wear, 0)
+  for (const d of [green, firm, dry]) near(d.contact.x, stock.line)
+})
+
+test('a top-spinner kicks, a googly turns in and an arm ball skids straight on', () => {
+  const stockSpin = { ...stock, style: 'spin', speed: 86, length: 4.7 }
+  const top = makeDelivery({ ...stockSpin, variation: 'topspin' })
+  const arm = makeDelivery({ ...stockSpin, variation: 'arm' })
+  const leg = makeDelivery({ ...stockSpin, direction: 1 })
+  const wrong = makeDelivery({ ...stockSpin, variation: 'wrong' })
+  assert.ok(top.contact.y > leg.contact.y && leg.contact.y > arm.contact.y)
+  assert.ok(leg.turn > 0 && wrong.turn < 0)
+  assert.ok(Math.abs(arm.turn) < Math.abs(leg.turn) * 0.15)
+  assert.ok(arm.contactTime < top.contactTime)
+  assert.ok(leg.keeperZ < makeDelivery(stock).keeperZ)
+  assert.ok(makeDelivery({ ...stock, style: 'swing', direction: 1 }).swing > 0)
+  assert.ok(makeDelivery({ ...stock, style: 'swing', direction: -1 }).swing < 0)
+})
+
+test('LBW tracking uses the uninterrupted delivery at impact and at the wicket', () => {
+  const delivery = makeDelivery({ seed: 1 })
+  const r = resolveShot({ delivery, timing: null })
+  assert.deepEqual(r.review, {
+    pitching: 'Outside off',
+    impact: 'In line',
+    wickets: 'Hitting',
+    out: true,
+    reason: 'LBW',
+  })
+  assert.deepEqual(delivery.at(delivery.contactTime + r.padTime), r.padPoint)
+  near(delivery.at(delivery.wicketTime).z, 10.06)
+  assert.equal(shot(31, null, 0).review.reason, 'Pitched outside leg')
+  assert.equal(shot(94, null, 0).review.wickets, 'Clipping')
+  const free = resolveShot({ delivery: { ...delivery, freeHit: true }, timing: null })
+  assert.equal(free.review.reason, 'Free hit')
+  assert.equal(free.review.out, false)
+})
+
+test('a ball that beats the keeper scores byes or multiple wides, with no bat runs', () => {
+  const byes = shot(1199, null, 0)
+  const wides = shot(16, null, 0)
+  for (const r of [byes, wides]) {
+    assert.equal(r.passedKeeper, true)
+    assert.equal(r.hit, false)
+    assert.equal(r.batRuns, 0)
+    assert.equal(r.runningRuns, 0)
+    assert.equal(r.boundary, 'Four')
+    assert.equal(r.wicket, null)
+    near(Math.hypot(r.at(r.duration).x, r.at(r.duration).z), 68, 0.0001)
+  }
+  assert.equal(byes.extra, 'Bye')
+  assert.equal(byes.legal, true)
+  assert.equal(byes.runs, 4)
+  assert.equal(wides.extra, 'Wide')
+  assert.equal(wides.legal, false)
+  assert.equal(wides.runs, 5)
+})
+
+test('an inside edge is bowled only when the delivery permits that dismissal', () => {
+  const d = makeDelivery({ seed: 9 })
+  const r = resolveShot({ delivery: d, timing: 0.12 })
+  assert.ok(r.hit && r.edge && r.playedOn)
+  assert.equal(r.wicket, 'Bowled')
+  near(r.at(r.duration).z, 10.06)
+  for (const key of ['freeHit', 'noBall']) {
+    const free = resolveShot({ delivery: { ...d, [key]: true }, timing: 0.12 })
+    assert.equal(free.playedOn, false)
+    assert.equal(free.wicket, null)
+    assert.equal(free.fielderIndex, 0)
+    assert.ok(free.duration > r.duration)
+  }
+})
+
+test('declining a marginal second saves a wicket and leaves the throw unchanged', () => {
+  const r = shot(13, 0, 0, true)
+  assert.equal(r.attempts, 2)
+  assert.equal(r.runTimes.length, 3)
+  assert.ok(r.runMargin < 0)
+  assert.equal(r.wicket, 'Run out')
+  assert.ok(r.runProgress(r.duration) < 2)
+  assert.ok(r.runProgress(r.duration) > 1.9)
+  assert.equal(r.runProgress(r.duration + 1), r.runProgress(r.duration))
+  const safe = r.callRuns(1)
+  assert.equal(safe.runs, 1)
+  assert.equal(safe.wicket, null)
+  assert.equal(safe.runProgress(safe.duration), 1)
+  assert.ok(safe.runMargin > 0)
+  assert.deepEqual(safe.runTimes, r.runTimes)
+  assert.deepEqual(safe.at(safe.throwTime), r.at(r.throwTime))
+  near(safe.at(safe.throwBounce).y, 0.036)
+  near(safe.at(safe.duration).z, safe.throwEnd * 10.06)
+  const risk = safe.callRuns(2)
+  assert.equal(risk.wicket, 'Run out')
+  assert.equal(risk.runMargin, r.runMargin)
+  assert.equal(risk.directHit, r.directHit)
+})
+
+test('a late call cannot undo a completed run, restart in the past or outrun the throw', () => {
+  const r = shot(2, 0, 0)
+  assert.equal(r.runs, 2)
+  const hold = r.callRuns(0)
+  assert.equal(hold.runProgress(1), 0)
+  const call = hold.callRuns(1, 1)
+  assert.equal(call.runStart, 1)
+  assert.equal(call.runProgress(1), 0)
+  assert.ok(call.runProgress(1.5) > 0)
+  assert.equal(call.runWindow(1.5).min, 1)
+  assert.equal(call.callRuns(0, 1.5).attempts, 1)
+  const wait = r.callRuns(1)
+  const late = wait.callRuns(2, wait.runTimes[0] + 0.2)
+  assert.equal(late.runProgress(wait.runTimes[0] + 0.2), 1)
+  assert.equal(hold.runWindow(hold.duration).max, 0)
+  assert.equal(r.callRuns(3, r.duration).attempts, 2)
+})
+
+test('a risky first run is decided by the same race as an automatic call', () => {
+  const r = shot(1, 0.05, 0.76)
+  assert.equal(r.attempts, 0)
+  assert.deepEqual(r.runWindow(0), { min: 0, max: 1 })
+  const desperate = r.callRuns(1)
+  assert.equal(desperate.wicket, 'Run out')
+  assert.equal(desperate.runningRuns, 0)
+  assert.equal(desperate.throwEnd, -1)
+  near(desperate.runMargin, r.duration - r.runTimes[0])
+  assert.equal(r.wicket, null)
+})
+
+test('a relay reaches the receiver before the bails, irrespective of the running call', () => {
+  const r = shot(2, 0, 0)
+  assert.equal(r.directHit, false)
+  assert.equal(r.receiverIndex, 1)
+  assert.ok(r.throwTime < r.collectTime && r.collectTime < r.duration)
+  for (const ball of [r, r.callRuns(0), r.callRuns(1)]) {
+    const p = ball.at(ball.collectTime)
+    near(p.x, ball.collectPoint.x)
+    near(p.y, ball.collectPoint.y)
+    near(p.z, ball.collectPoint.z)
+    near(p.z, 10.06 * ball.throwEnd)
+    near(ball.at(ball.duration).x, 0)
+  }
+})
+
+test('a bowler attacks repeated leaves and adjusts the line to a favourite scoring side', () => {
+  let attacked = 0,
+    cramp = 0
+  const leaves = [{ hit: false }, { hit: false }]
+  const cuts = Array.from({ length: 3 }, () => ({ hit: true, angle: 1.4 }))
+  for (let seed = 1; seed <= 100; seed++) {
+    const a = makeDelivery({ seed, style: 'pace', history: leaves })
+    const b = makeDelivery({ seed, style: 'pace', history: cuts })
+    if (a.length > 5.5 && Math.abs(a.line) < 0.18) attacked++
+    if (b.line < 0.08) cramp++
+  }
+  assert.ok(attacked > 60 && cramp > 70)
 })

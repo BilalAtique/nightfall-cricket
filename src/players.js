@@ -24,16 +24,18 @@ function frame(mesh, along, facing) {
   mesh.quaternion.setFromRotationMatrix(basis.makeBasis(x, y, v().crossVectors(x, y)))
 }
 
-function segment(mesh, a, b, forward, length) {
+function segment(mesh, a, b, forward, length, side) {
   mesh.position.copy(a)
   const axis = v().subVectors(b, a)
   mesh.scale.y = axis.length() / length
-  frame(mesh, axis, forward)
+  // A recovering shin can swing past horizontal. Using the knee hinge here
+  // prevents a pad from flipping from the front to the back of the leg.
+  frame(mesh, axis, side ? v().crossVectors(side, axis) : forward)
 }
 
 // Two-link IK uses the knee or elbow pole projected onto the bending plane.
 // Keeping the end effector fixed prevents the blade sliding out of the gloves.
-function limb(parts, a, b, pole, forward, upper, lower) {
+function limb(parts, a, b, pole, forward, upper, lower, side) {
   const line = v().subVectors(b, a)
   const d = Math.max(0.0001, line.length())
   line.multiplyScalar(1 / d)
@@ -41,8 +43,8 @@ function limb(parts, a, b, pole, forward, upper, lower) {
   const height = Math.sqrt(Math.max(0.00008, upper * upper - along * along))
   pole.addScaledVector(line, -pole.dot(line)).normalize()
   const mid = v().copy(a).addScaledVector(line, along).addScaledVector(pole, height)
-  segment(parts[0], a, mid, forward, upper)
-  segment(parts[1], mid, b, forward, lower)
+  segment(parts[0], a, mid, forward, upper, side)
+  segment(parts[1], mid, b, forward, lower, side)
 }
 
 function marker(parent, y = 0) {
@@ -62,7 +64,16 @@ function leg(rig, i, x, lift, z, yaw, pitch = 0) {
     .applyQuaternion(rig.torso.quaternion)
     .add(rig.torso.position)
   const front = v(-Math.sin(yaw), 0, -Math.cos(yaw))
-  limb(rig.legs[i], hip, shoe.position, v().copy(front), front, 0.439, 0.435)
+  limb(
+    rig.legs[i],
+    hip,
+    shoe.position,
+    v().copy(front),
+    front,
+    0.439,
+    0.435,
+    v(Math.cos(yaw), 0, -Math.sin(yaw)),
+  )
 }
 
 function body(rig, x, y, z, yaw, lean, roll, look, tilt, headRoll = 0) {
@@ -88,6 +99,7 @@ function arm(rig, i, target, pole, bat = null) {
     hand.position.copy(target)
     if (bat) hand.quaternion.copy(bat.quaternion)
     else hand.quaternion.copy(rig.arms[i][1].quaternion)
+    if (!bat && rig.root.name !== 'umpire') hand.rotateY(-sign * 1.35)
   }
 }
 
@@ -155,7 +167,7 @@ function batting(rig, t, opts, breath) {
   const stride = ramp(t, 0.135, 0.415),
     hit = ramp(t, 0.29, 0.47),
     follow = ramp(t, 0.45, 0.71)
-  const turn = block ? 0.29 : 0.98 + (cross ? 0.41 : 0)
+  const turn = block ? 0.12 : 0.98 + (cross ? 0.41 : 0)
   const back = Math.sin(PI * ramp(t, 0, 0.425))
   const tap = Math.max(0, -breath) ** 4
   body(
@@ -166,19 +178,22 @@ function batting(rig, t, opts, breath) {
       tap * 0.024 +
       back * 0.023 -
       (0.04 + 0.135 * low - 0.048 * high) * stride +
-      follow * (0.054 + 0.081 * low),
+      follow * (block ? 0.014 : 0.054 + 0.081 * low),
     -0.015 + back * 0.046 - (0.139 - 0.236 * high) * stride,
     -1.19 - back * 0.185 + hit * (0.38 + 0.23 * high) + follow * (turn - aim * 0.32),
-    -0.33 - back * 0.07 - hit * (0.12 + 0.16 * low - 0.34 * high) + follow * (0.33 - 0.22 * high),
+    -0.33 -
+      back * 0.07 -
+      hit * (0.12 + 0.16 * low - 0.34 * high) +
+      follow * (block ? 0.04 : 0.33 - 0.22 * high),
     -0.047 + hit * 0.03 + follow * 0.08,
-    -0.15 - Math.atan2(x - 0.32, 1.75) * hit + follow * (0.13 - aim * 0.69),
-    -0.16 - hit * (0.23 - high * 0.43) + follow * (0.45 - high * 0.35 + (loft ? 0.2 : 0)),
+    -0.15 - Math.atan2(x - 0.32, 1.75) * hit + follow * (block ? 0.05 : 0.13 - aim * 0.69),
+    -0.16 - hit * (0.23 - high * 0.43) + follow * (block ? -0.092 : 0.45 - high * 0.35 + (loft ? 0.2 : 0)),
     0.075 * (1 - follow),
   )
   leg(
     rig,
     0,
-    shift * stride - 0.047,
+    shift * stride - 0.047 - 0.086 * stride * (1 - high),
     0.068 * Math.sin(PI * stride),
     -0.246 - (0.247 - 0.125 * high) * stride,
     -0.83 + stride * 0.65,
@@ -195,7 +210,8 @@ function batting(rig, t, opts, breath) {
 
   // The sweet spot moves down the blade for yorkers. On high balls rotate
   // towards a horizontal bat, with the hands inside the ball.
-  const down = mix(cross ? 0.62 : 0.82, 0.055, high) + 0.18 * low - 0.634 * ramp(y, 1.45, 1.99)
+  const down =
+    mix(block ? 0.977 : cross ? 0.62 : 0.82, 0.055, high) + 0.18 * low - 0.634 * ramp(y, 1.45, 1.99)
   const outward = clamp((x - 0.265 - shift * 0.77) * 1.55 + high * 0.31, -0.74, 0.87)
   const strike = v(
     outward,
@@ -212,19 +228,24 @@ function batting(rig, t, opts, breath) {
   const cut = type === 'cut',
     across = Math.sin(aim)
   const endX = block ? hands.x : -0.26 + 0.36 * across + (cut ? 0.28 : 0)
-  const endY = block ? hands.y + 0.09 : 1.53 + (loft ? 0.24 : 0) - 0.21 * low
+  const endY = block ? hands.y + 0.012 : 1.53 + (loft ? 0.24 : 0) - 0.21 * low
   const endZ = block ? hands.z : -0.426 - 0.098 * Math.cos(aim)
   const grip = curve(t, [
     [0, 0.397, 0.812 + breath * 0.023 - tap * 0.092, 0.039 + breath * 0.044],
     [0.14, 0.44, 0.933, 0.17],
-    [0.297, 0.48 + shift * 0.32, 1.061 + 0.14 * high, 0.202],
-    [0.382, mix(hands.x, 0.47, 0.51), mix(hands.y, 1.02 + 0.26 * high, 0.34), mix(hands.z, 0.18, 0.47)],
+    [0.297, 0.48 + shift * 0.32, (block ? 0.946 : 1.061) + 0.14 * high, block ? 0.071 : 0.202],
+    [
+      0.382,
+      mix(hands.x, 0.47, 0.51) + 0.105 + 0.067 * (1 - ramp(x, -0.022, 0.26)),
+      mix(hands.y, 1.02 + 0.26 * high, 0.34),
+      mix(hands.z, 0.18, 0.47),
+    ],
     [0.45, hands.x, hands.y, hands.z],
     [
       0.548,
       mix(hands.x, endX, 0.45),
       mix(hands.y, endY, block ? 0.76 : 0.36),
-      block ? hands.z - 0.043 : -0.765,
+      block ? hands.z - 0.021 : -0.765,
     ],
     [0.724, endX, endY, endZ],
     [1, endX + 0.065, endY - 0.081, endZ + 0.047],
@@ -232,9 +253,9 @@ function batting(rig, t, opts, breath) {
   const direction = curve(t, [
     [0, 0.078, -0.861, 0.486 + breath * 0.172],
     [0.105, 0.174, -0.561, 0.82],
-    [0.253, 0.131, 0.545, 0.84],
-    [0.313, 0.153, 0.479, 0.864],
-    [0.39, 0.21 + 0.51 * high, -0.551 + 0.5 * high, 0.716],
+    [0.253, 0.131, block ? -0.42 : 0.545, 0.84],
+    [0.313, 0.153, block ? -0.637 : 0.479, block ? 0.745 : 0.864],
+    [0.39, 0.303 + 0.455 * high, (block ? -0.811 : -0.551) + 0.5 * high, block ? 0.462 : 0.716],
     [0.45, strike.x, strike.y, strike.z],
     [
       0.509,
@@ -273,36 +294,92 @@ const guide = [
   [0.845, -0.487, 1.098, 0.19],
   [1, -0.428, 0.979, -0.225],
 ]
-function runnerBody(phase) {
+// Spin starts from cupped hands, delays the bowling arm, and unwinds the
+// trunk over a braced front leg. Both clips use the same release coordinates.
+const spinRelease = [
+  [0, 0.24, 1.25, -0.36],
+  [0.21, 0.074, 1.358, -0.357],
+  [0.34, 0.136, 1.346, -0.396],
+  [0.476, 0.278, 0.973, -0.013],
+  [0.552, 0.361, 1.002, 0.45],
+  [0.625, 0.421, 1.607, 0.498],
+  [0.682, 0.41, 2.055, 0.09],
+  [0.72, 0.25, 2.18, -0.25],
+  [0.79, -0.144, 1.674, -0.753],
+  [0.89, -0.387, 1.163, -0.514],
+  [1, -0.144, 0.91, -0.228],
+]
+const spinGuide = [
+  [0, -0.18, 1.24, -0.34],
+  [0.21, -0.036, 1.356, -0.34],
+  [0.33, -0.007, 1.358, -0.38],
+  [0.46, -0.148, 1.77, -0.476],
+  [0.565, -0.142, 1.931, -0.437],
+  [0.65, -0.299, 1.454, -0.51],
+  [0.72, -0.249, 1.029, -0.202],
+  [0.81, -0.481, 1.19, 0.123],
+  [1, -0.364, 1.077, -0.21],
+]
+
+function runnerBody(phase, approach) {
+  const twist = Math.cos(phase)
+  if (approach)
+    return [
+      -0.013 * Math.sin(phase),
+      0.929 + 0.019 * Math.cos(phase * 2),
+      0,
+      -0.104 * twist,
+      -0.102,
+      0.02 * Math.sin(phase),
+      0,
+      -0.025,
+      0,
+    ]
   return [
+    -0.025 * Math.sin(phase),
+    0.909 + 0.035 * Math.cos(phase * 2),
     0,
-    0.884 - 0.042 * Math.cos(phase * 2),
-    0,
-    0.264 * Math.cos(phase),
-    -0.282,
-    0.052 * Math.sin(phase),
-    0,
-    -0.018,
-    0,
+    -0.195 * twist,
+    -0.246 + 0.034 * Math.cos(2 * phase),
+    -0.047 * Math.sin(phase),
+    0.04 * twist,
+    -0.052,
+    0.023 * Math.sin(phase),
   ]
 }
 
-function runnerFoot(phase, i) {
-  const a = phase + i * PI,
-    d = Math.cos(a),
-    kick = Math.max(0, Math.sin(a))
-  return [(2 * i - 1) * 0.097, 0.232 * kick, 0.423 * d, 0, -0.913 * kick - 0.211 * Math.max(0, d)]
+// (fore/aft, clearance, pitch). The grounded section has nearly constant
+// velocity. The recovery passes high behind before the knee drives forward.
+const gait = [
+  [0, 0.484, 0.106, -1.08],
+  [0.12, 0.39, 0.268, -1.36],
+  [0.235, 0.096, 0.272, -0.902],
+  [0.36, -0.236, 0.18, -0.537],
+  [0.49, -0.414, 0.072, -0.109],
+  [0.578, -0.387, 0.002, 0.072],
+  [0.682, -0.135, 0, 0],
+  [0.787, 0.14, 0, -0.078],
+  [0.891, 0.397, 0.012, -0.515],
+  [1, 0.484, 0.106, -1.08],
+]
+function runnerFoot(phase, i, approach) {
+  const s = i * 2 - 1
+  const t = fraction(phase / (2 * PI) + i * 0.5)
+  const foot = curve(t, gait)
+  if (approach) foot.multiplyScalar(0.5)
+  return [s * (0.092 + 0.038 * foot.y), Math.max(0, foot.y), foot.x, -s * 0.035, foot.z]
+}
+const fraction = (t) => t - Math.floor(t)
+
+function runnerWrist(phase, i, approach) {
+  const d = Math.cos(phase + i * PI - 0.17)
+  if (approach) return v((2 * i - 1) * 0.062, 1.23 + 0.06 * d, -0.34 - 0.037 * d)
+  return v((2 * i - 1) * (0.231 - 0.055 * d), 1.101 + 0.245 * d, -0.28 - 0.285 * d)
 }
 
-function runnerWrist(phase, i) {
-  const d = Math.cos(phase + i * PI)
-  return v((2 * i - 1) * (0.245 + 0.06 * d), 1.077 + 0.29 * d, -0.215 - 0.39 * d)
-}
-
-function bowling(rig, t, { runPhase }) {
-  // Blend the anchors before solving the limbs. The front foot plants ahead
-  // of the body, then moves back in local space as the bowler moves over it.
+function bowling(rig, t, { runPhase, spin = false }) {
   const phase = (runPhase ?? 0) * 2 * PI
+  const approach = spin && runPhase < 0
   const run = runPhase == null ? 0 : 1 - ramp(t, 0, 0.206) + ramp(t, 0.86, 1)
   const blend = (a, b) => a.map((x, i) => mix(x, b[i], run))
   const load = ramp(t, 0, 0.434),
@@ -310,36 +387,40 @@ function bowling(rig, t, { runPhase }) {
     finish = ramp(t, 0.715, 1)
   const bound = Math.sin(PI * load),
     roll = Math.sin(PI * ramp(t, 0.503, 0.914))
+  const pivot = spin ? Math.sin(PI * ramp(t, 0.198, 0.72)) : 0
+  const snap = spin ? ramp(t, 0.72, 0.914) : 0
   body(
     rig,
     ...blend(
       [
-        0.086 * roll,
-        0.9 + bound * 0.145 + 0.102 * plant - 0.207 * finish,
-        -0.026 - 0.048 * plant - 0.161 * finish,
-        -0.179 - 0.98 * load + 1.065 * plant + 0.732 * finish,
-        -0.153 + 0.22 * bound - 0.11 * plant - 0.403 * finish,
-        0.287 * roll,
+        0.086 * roll - 0.073 * pivot,
+        0.9 + bound * (spin ? 0.069 : 0.145) + 0.102 * plant - 0.207 * finish + 0.045 * pivot,
+        -0.026 - 0.048 * plant - 0.161 * finish - 0.047 * pivot,
+        -0.179 - 0.98 * load + 1.065 * plant + 0.732 * finish - 0.414 * pivot + 0.367 * snap,
+        -0.153 + 0.22 * bound - 0.11 * plant - 0.403 * finish + 0.142 * pivot + 0.18 * snap,
+        0.287 * roll - 0.172 * pivot,
         -0.067,
         -0.052 - finish * 0.171,
         0.111 * roll,
       ],
-      runnerBody(phase),
+      runnerBody(phase, approach),
     ),
   )
-  const frontStep = -0.429 + 0.79 * clamp((t - 0.623) / 0.174)
+  const frontStep = spin
+    ? -0.266 + 0.51 * clamp((t - 0.579) / 0.24)
+    : -0.429 + 0.79 * clamp((t - 0.623) / 0.174)
   leg(
     rig,
     0,
     ...blend(
       [
-        -0.112,
-        0.447 * Math.sin(PI * ramp(t, 0, 0.634)),
+        -0.112 - 0.053 * pivot,
+        (spin ? 0.276 : 0.447) * Math.sin(PI * ramp(t, 0, spin ? 0.567 : 0.634)),
         mix(0.129, frontStep, ramp(t, 0.035, 0.578)),
-        -0.215 - 0.27 * bound,
+        -0.215 - 0.27 * bound + 0.37 * snap,
         -0.3 * bound - 0.38 * finish,
       ],
-      runnerFoot(phase, 0),
+      runnerFoot(phase, 0, approach),
     ),
   )
   leg(
@@ -347,118 +428,243 @@ function bowling(rig, t, { runPhase }) {
     1,
     ...blend(
       [
-        0.092,
+        0.092 + 0.078 * pivot,
         0.065 * bound + 0.362 * Math.sin(PI * finish),
-        -0.197 + 0.437 * load + 0.215 * finish,
-        -0.097 - 0.66 * load + 0.623 * plant,
+        -0.197 + 0.437 * load + 0.215 * finish - 0.139 * pivot,
+        -0.097 - 0.66 * load + 0.623 * plant - 0.35 * pivot,
         -0.112 - 0.66 * plant + 0.38 * finish,
       ],
-      runnerFoot(phase, 1),
+      runnerFoot(phase, 1, approach),
     ),
   )
   arm(
     rig,
     0,
-    curve(t, guide).lerp(runnerWrist(phase, 0), run),
+    curve(t, spin ? spinGuide : guide).lerp(runnerWrist(phase, 0, approach), run),
     v(-1, -0.26, 0.65).lerp(v(-0.16, -1, 0.98), run),
   )
-  const ball = curve(t, release).lerp(runnerWrist(phase, 1), run)
-  // The ball sits out towards the fingertips, just beyond the palm.
+  const ball = curve(t, spin ? spinRelease : release).lerp(runnerWrist(phase, 1, approach), run)
+  // Above shoulder height the bowling elbow stays straight. Model the arc
+  // around the moving shoulder, retaining the calibrated point at t=.72.
+  const extend = ramp(t, 0.484, 0.57) * (1 - ramp(t, 0.794, 0.88))
+  const shoulder = v(0.193, 0.47, 0).applyQuaternion(rig.torso.quaternion).add(rig.torso.position)
+  const line = v().subVectors(ball, shoulder)
+  const radius = mix(line.length(), 0.699, extend * Math.min(1, Math.abs(t - 0.72) * 22))
+  line.normalize()
+  ball.copy(shoulder).addScaledVector(line, radius)
   const palm = v()
     .copy(ball)
-    .lerp(rig.torso.position, 0.034 * (1 - run))
+    .addScaledVector(line, -0.034 * (1 - run))
   arm(rig, 1, palm, v(1, -0.398, 0.419).lerp(v(0.16, -1, 0.98), run))
+  const hand = rig.arms[1][2]
+  if (hand) {
+    hand.rotateY((spin ? 1.55 : 0.43) * (ramp(t, 0.404, 0.71) - 1.42 * ramp(t, 0.707, 0.81)) * (1 - run))
+    hand.rotateX(-0.338 * ramp(t, 0.669, 0.72) * (1 - ramp(t, 0.72, 0.83)))
+  }
   rig.hand.position.copy(ball)
 }
 
-function running(rig, t) {
+function running(rig, t, { groundBat = 0, spin = false }) {
+  const approach = spin && t < 0
   const phase = t * 2 * PI
-  body(rig, ...runnerBody(phase))
+  const lunge = rig.bat ? clamp(groundBat) : 0
+  const blend = (a, b) => a.map((x, i) => mix(x, b[i], lunge))
+  const carry = runnerBody(phase, approach)
+  body(
+    rig,
+    ...(lunge ? blend(carry, [-0.046, 0.715, -0.071, 0.098, -0.86, -0.17, 0.019, -0.36, -0.061]) : carry),
+  )
   for (let i = 0; i < 2; i++) {
-    leg(rig, i, ...runnerFoot(phase, i))
-    arm(rig, i, runnerWrist(phase, i), v(0.16 * (2 * i - 1), -1, 0.98))
+    const stride = runnerFoot(phase, i, approach)
+    const planted = i ? [0.134, 0.135, 0.556, -0.116, -0.846] : [-0.134, 0, -0.408, 0.051, 0]
+    leg(rig, i, ...(lunge ? blend(stride, planted) : stride))
+    const wrist = runnerWrist(phase, i, approach)
+    if (rig.bat && i) {
+      wrist.x += 0.115
+      wrist.z -= 0.04
+      wrist.y = 1.02 + 0.134 * Math.sin(phase)
+    }
+    if (lunge) wrist.lerp(i ? v(0.256, 0.535, -0.795) : v(-0.365, 1.023, 0.137), lunge)
+    arm(rig, i, wrist, v(0.16 * (2 * i - 1), -1, 0.98))
   }
   if (rig.bat) {
     rig.bat.position.copy(rig.hand.position)
-    frame(rig.bat, v(-0.36, 0.789, -0.53), v(0, 0, 1))
+    const up = v(-0.161, 0.552 + 0.16 * Math.sin(phase), 0.85 + 0.177 * Math.cos(phase)).normalize()
+    up.lerp(v(-0.109, 0.707, 0.699).normalize(), lunge)
+    frame(rig.bat, up, v(0, 0, 1))
+    const hand = rig.arms[1][2]
+    if (hand) hand.quaternion.copy(rig.bat.quaternion)
   }
 }
 
-function fielding(rig, role, action, t, opts) {
-  const ready = action === 'ready',
-    take = action === 'catch',
-    send = action === 'throw',
-    call = action === 'appeal'
-  const celebrate = action === 'celebrate',
-    out = action === 'out'
+// The simulation positions the fielding root 63 cm short of the ball.
+// Both gloves arrive together, cushion the take and transfer it to the
+// throwing side. A wicketkeeper rises with the bounce instead of jumping
+// directly from a crouch to an outstretched standing pose.
+function gathering(rig, role, t, opts, throwing) {
+  const keeper = role === 'keeper'
+  const height = clamp((opts.height ?? 0.74) + 0.45, 0.036, 2.35)
+  const throwingHeight = Number.isFinite(opts.throwHeight) ? clamp(opts.throwHeight, 0.7, 1.94) : 1.74
+  const underarm = throwingHeight < 1.3
+  const reaches = throwing ? 0.7 : t
+  const lift = ramp(reaches, 0, 0.6)
+  const gather = ramp(reaches, 0.6, 1)
+  const incoming = ramp(height, 1.6, 2.35)
+  const low = 1 - ramp(height, 0.06, 1.12)
+  const bounce = Math.max(0, height - 1.76) * lift * (1 - gather)
+  const wind = throwing ? ramp(t, 0, 0.36) : 0
+  const step = throwing ? ramp(t, 0.31, 0.61) : 0
+  const follow = throwing ? ramp(t, 0.61, 1) : 0
+  const bend = mix(keeper ? 0.29 : 0.156, 0.435 * low, lift) * (1 - gather)
+  const squat = mix(bend, underarm ? 0.225 : 0.087, wind) + 0.056 * follow
+  const side = opts.side || 0
+  const lean = mix(-0.094 - bend * 2.49, underarm ? -0.651 : -0.094, wind) - step * 0.162 - follow * 0.22
+  const lateral = lift * (1 - wind) * 0.151 * side
+  const dive = opts.fieldAction === 'dive',
+    slide = opts.fieldAction === 'slide'
+  const sprawl = dive || slide ? ramp(reaches, 0.092, 0.59) * (1 - ramp(t, 0, 0.354) * Number(throwing)) : 0
+  const land = ramp(reaches, 0.61, 1)
+  const elevation = mix(0.198 + 0.739 * height, 0.162, land)
+  const blend = (a, b) => a.map((x, i) => mix(x, b[i], sprawl))
+  const normal = [
+    lateral + 0.07 * wind - 0.096 * step,
+    0.94 - squat + bounce,
+    -0.134 * lift - 0.074 * incoming + 0.082 * wind - 0.098 * step,
+    0.14 * low * lift - 0.98 * wind + 1.05 * step + 0.48 * follow,
+    lean,
+    -0.097 * side * lift + 0.14 * step,
+    -0.125 * side * lift,
+    -0.113 + lift * (height - 1.01) * 0.564 * (1 - wind) - follow * 0.062,
+    0,
+  ]
+  const diving = [
+    0.045,
+    elevation,
+    0.435,
+    -0.048,
+    -1.421 - 0.074 * land,
+    0.063,
+    -0.046,
+    -0.186 - 0.124 * land,
+    0.08,
+  ]
+  const sliding = [0.064, 0.252, 0.148, 0.224, -0.892, -0.27, -0.04, -0.489, 0.098]
+  body(rig, ...blend(normal, dive ? diving : sliding))
+  leg(
+    rig,
+    0,
+    ...blend(
+      [
+        -0.283 + 0.17 * wind,
+        bounce + 0.107 * Math.sin(PI * wind),
+        -0.114 - 0.153 * lift - 0.093 * step,
+        0.22 + 0.04 * step,
+        0,
+      ],
+      dive ? [-0.181, elevation + 0.051, 1.22, 0.058, -1.156] : [-0.72, 0.024, -0.185, 0.938, 0.371],
+    ),
+  )
+  leg(
+    rig,
+    1,
+    ...blend(
+      [
+        0.265 - 0.143 * wind,
+        bounce + 0.178 * Math.sin(PI * follow),
+        0.063 + 0.153 * low * lift + 0.206 * wind,
+        -0.27 - 0.281 * wind,
+        -0.24 * low * lift - 0.371 * step,
+      ],
+      dive ? [0.25, elevation + 0.124, 1.126, -0.234, -0.992] : [0.38, 0.011, 0.598, -0.642, -0.71],
+    ),
+  )
+  const handsY = mix(keeper ? 0.366 : 0.58, Math.max(0.083, height), lift)
+  const gap = mix(keeper ? 0.123 : 0.228, 0.048, ramp(reaches, 0.136, 0.6))
+  const center = v(
+    lateral + side * 0.151 * lift,
+    mix(handsY, 1.075, gather),
+    -0.388 - 0.242 * lift + 0.318 * gather,
+  )
+  if (sprawl) center.lerp(v(0, mix(Math.max(0.083, height), 0.155, land), -0.63 + 0.102 * land), sprawl)
+  const end = v(0.2, throwingHeight, -0.57)
+  for (let i = 0; i < 2; i++) {
+    const s = i * 2 - 1
+    let wrist = v().copy(center)
+    wrist.x += s * gap
+    if (throwing && i) {
+      wrist = underarm
+        ? curve(t, [
+            [0, wrist.x, wrist.y, wrist.z],
+            [0.26, 0.381, 0.579, 0.256],
+            [0.44, 0.316, 0.503, -0.128],
+            [0.61, end.x, end.y, end.z],
+            [0.804, 0.084, 1.238, -0.784],
+            [1, -0.043, 1.07, -0.621],
+          ])
+        : curve(t, [
+            [0, wrist.x, wrist.y, wrist.z],
+            [0.245, 0.393, 1.124, 0.08],
+            [0.374, 0.427, 1.539, 0.363],
+            [0.492, 0.418, 1.806, 0.057],
+            [0.61, end.x, end.y, end.z],
+            [0.752, -0.125, 1.263, -0.854],
+            [1, -0.246, 0.793, -0.444],
+          ])
+    } else if (throwing) {
+      wrist
+        .lerp(v(-0.256, underarm ? 1.095 : 1.356, -0.635), wind)
+        .lerp(v(-0.273, 0.897, -0.187), step)
+        .lerp(v(-0.477, 1.118, 0.086), follow)
+    }
+    arm(rig, i, wrist, v(s, -0.49 + 0.38 * sprawl, 0.516))
+    const palm = rig.arms[i][2]
+    if (palm && !throwing) palm.rotateX(-0.38 * lift)
+  }
+  if (!throwing) {
+    rig.hand.position.copy(center)
+    // The cupped fingers wrap around the rolling ball below the palms.
+    rig.hand.position.y -= Math.max(0, 0.083 - height) * lift * (1 - ramp(t, 0.6, 0.7))
+  } else rig.hand.position.lerp(center, 1 - ramp(t, 0, 0.16))
+}
+
+function fielding(rig, role, action, t) {
   const keeper = role === 'keeper',
     official = role === 'umpire'
-  const reach = take ? ramp(t, 0, 0.55) : 0
-  const catchY = clamp((opts.height ?? 0.74) + 0.45, 0.077, 2.35)
-  const jump = reach * Math.max(0, catchY - 1.85)
-  const squat = ready || take ? mix(keeper ? 0.289 : 0.145, 0.425 * (1 - ramp(catchY, 0.04, 1.16)), reach) : 0
-  const open = ready || take ? 0.31 : 0.168
-  const side = opts.side || 0
-  const lift = call || celebrate ? ramp(t, 0, 0.35) : 0
+  const crouch = action === 'ready' ? (keeper ? 0.29 : 0.156) : 0
+  const width = crouch ? 0.282 : 0.168
+  const lift = action === 'celebrate' || action === 'appeal' ? ramp(t, 0, 0.35) : 0
+  const out = action === 'out'
   const bounce = Math.sin(t * 2.75) * 0.009
-  const wind = send ? Math.sin(PI * ramp(t, 0, 0.72)) : 0
-  const forward = send ? ramp(t, 0.419, 0.884) : 0
   body(
     rig,
-    reach * 0.117 * side,
-    0.941 - squat + jump + bounce - 0.067 * forward,
-    -reach * 0.094,
-    -0.75 * wind + 0.578 * forward,
-    -0.058 - squat * (1.82 + 0.88 * reach) - 0.304 * forward - (out ? 0.293 : 0),
-    -0.17 * side * reach,
+    0,
+    0.941 - crouch + bounce,
+    0,
+    0,
+    -0.058 - crouch * 2.49 - (out ? 0.293 : 0),
+    0,
     0.051 * Math.sin(t * 1.934),
-    -0.078 - (out ? 0.612 : 0) + lift * 0.32 + reach * (catchY - 1.25) * 0.45,
+    -0.078 - (out ? 0.612 : 0) + lift * 0.32,
     0.119 * lift,
   )
   for (let i = 0; i < 2; i++) {
     const s = i * 2 - 1
-    leg(
-      rig,
-      i,
-      s * open,
-      jump,
-      s * (0.056 + (send ? 0.233 : 0)),
-      -s * (0.143 + squat * 0.374),
-      i ? -0.23 * forward : 0,
-    )
+    leg(rig, i, s * width, 0, s * (crouch ? 0.092 : 0.056), -s * (0.143 + crouch * 0.374))
     let hand
-    if (take || ready) {
-      hand = v(
-        s * (take ? 0.057 : 0.226) + reach * 0.228 * side,
-        mix(0.822 - squat * 1.52, catchY, reach),
-        -0.378 - reach * 0.24,
-      )
-    } else if (call || celebrate) {
-      hand = v(s * (0.261 + 0.284 * lift), 0.816 + 1.103 * lift, -0.273 - 0.108 * lift)
-    } else if (send && i) {
-      hand = curve(t, [
-        [0, 0.19, 0.99, -0.345],
-        [0.346, 0.34, 1.658, 0.424],
-        [0.56, 0.315, 1.947, 0.044],
-        [0.72, 0.221, 1.543, -0.764],
-        [1, -0.127, 0.973, -0.475],
-      ])
-    } else if (send) {
-      hand = v(-0.272, 0.884 + 0.543 * wind, -0.295 - 0.446 * wind)
-    } else if (official) {
-      hand = v(s * 0.025, 1.086, -0.225)
-    } else {
-      hand = v(s * 0.261, 0.807 + 0.037 * Math.sin(t * 3 + s), -0.126)
-    }
+    if (crouch) hand = v(s * (keeper ? 0.123 : 0.228), keeper ? 0.366 : 0.58, -0.388)
+    else if (lift) hand = v(s * (0.261 + 0.284 * lift), 0.816 + 1.103 * lift, -0.273 - 0.108 * lift)
+    else if (official) hand = v(s * 0.025, 1.086, -0.225)
+    else hand = v(s * 0.261, 0.807 + 0.037 * Math.sin(t * 3 + s), -0.126)
     arm(rig, i, hand, v(s, -0.266, 0.753))
   }
   if (rig.bat) {
     rig.bat.position.copy(rig.hand.position)
     frame(rig.bat, v(-0.178, 0.866, -0.48), v(0, 0, 1))
+    if (rig.arms[1][2]) rig.arms[1][2].quaternion.copy(rig.bat.quaternion)
   }
 }
 
-const signals = new Set(['six', 'four', 'wide', 'noBall', 'legBye', 'dismiss'])
+const signals = new Set(['six', 'four', 'wide', 'noBall', 'legBye', 'bye', 'dismiss'])
 
 function signal(rig, action, t) {
   const lift = ramp(t, 0, 0.4)
@@ -481,14 +687,14 @@ function signal(rig, action, t) {
     const side = i * 2 - 1
     const wrist = v(side * 0.025, 1.086, -0.225)
     let target = v(side * 0.247, 0.795, -0.113)
-    if (action === 'six') target.set(side * 0.281, 2.074, -0.105)
+    if (action === 'six' || (action === 'bye' && i)) target.set(side * 0.281, 2.074, -0.105)
     else if (action === 'wide' || (action === 'noBall' && i)) target.set(side * 0.862, 1.41, -0.032)
     else if (action === 'legBye' && i) target.copy(rig.legs[1][1].position).add(v(0.032, 0.052, -0.042))
     else if (action === 'dismiss' && i) target.set(0.294, 1.894, -0.346)
     else if (action === 'four' && i)
       target.set(0.18 + 0.45 * sweep, 1.361, -0.345 - 0.129 * (1 - sweep * sweep))
     wrist.lerp(target, lift)
-    if (action === 'six' || (action === 'dismiss' && i)) {
+    if (action === 'six' || ((action === 'dismiss' || action === 'bye') && i)) {
       wrist.x += side * 0.23 * Math.sin(PI * lift)
       wrist.z -= 0.28 * Math.sin(PI * lift)
     }
@@ -497,6 +703,7 @@ function signal(rig, action, t) {
   if (action === 'dismiss') {
     const hand = rig.arms[1][2]
     hand.quaternion.slerp(identity, lift)
+    if (rig.openHand) rig.openHand.scale.y = 1 - 0.665 * ramp(lift, 0.3, 0.79)
     rig.finger.visible = lift > 0.48
     rig.finger.scale.y = ramp(lift, 0.45, 0.94)
   }
@@ -539,19 +746,25 @@ export function createPlayer(options = {}) {
   const role = options.role || 'fielder'
   const rig = model({ ...options, role })
   rig.hand = marker(rig.root)
-  if (role === 'umpire') rig.finger = rig.root.getObjectByName('raised finger')
+  if (role === 'umpire') {
+    rig.finger = rig.root.getObjectByName('raised finger')
+    rig.openHand = rig.root.getObjectByName('open fingers')
+  }
   const batTip = marker(rig.bat, -0.73),
     batBase = marker(rig.bat, -0.16)
   function pose(action = 'idle', t = 0, opts = {}) {
     cursor = 0
     if (rig.finger) rig.finger.visible = false
+    if (rig.openHand) rig.openHand.scale.y = 1
     if (role === 'umpire' && signals.has(action)) signal(rig, action, clamp(t))
     else if (rig.bat && action === 'salute') salute(rig, clamp(t))
-    else if (action === 'run') running(rig, t)
+    else if (action === 'run') running(rig, t, opts)
     else if (action === 'bowl') bowling(rig, clamp(t), opts)
     else if (rig.bat && (action === 'stance' || action === 'shot')) {
       batting(rig, action === 'stance' ? 0 : clamp(t), opts, action === 'stance' ? Math.sin(3.67 * t) : 0)
-    } else fielding(rig, role, action, t, opts)
+    } else if (action === 'catch' || action === 'throw')
+      gathering(rig, role, clamp(t), opts, action === 'throw')
+    else fielding(rig, role, action, t)
   }
   pose(rig.bat ? 'stance' : 'idle', 0)
   return { root: rig.root, pose, batTip, batBase, hand: rig.hand }
