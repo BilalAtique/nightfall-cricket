@@ -467,3 +467,36 @@ test('automatic playback shows the last part of a late shot without slowing the 
   assert.ok(cross > 0.002 && cross < 0.002 + step)
   assert.equal(battingStep({ ...g, shot: { timing: 0 } }, -0.002, dt, rate), dt * rate)
 })
+
+test('short balls leave the correct side of the blade on cuts and pulls', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    player.root.scale.set(hand * 0.961, 0.961, 0.961)
+    const bat = player.batTip.parent
+    for (const [type, length, line, aim] of [
+      ['cut', 1.25, 0.52, 1.2],
+      ['pull', 2.6, 0.15, -1.32],
+    ]) {
+      const d = makeDelivery({ seed: 19, hand, style: 'pace', speed: 140, length, line: line * hand })
+      const shot = { type, aim: aim * hand, timing: 0.042 }
+      const r = resolveShot({ delivery: d, ...shot })
+      assert.ok(r.hit && !r.edge)
+      const g = { d, shot, r }
+      sample(player, g, 0)
+      const face = new Vector3(0, 0, -1).applyQuaternion(bat.quaternion)
+      assert.ok(face.x * aim > 0, type + ' presents the wrong side of the bat')
+      const ball = bat.worldToLocal(new Vector3().copy(d.contact))
+      assert.ok(Math.abs(ball.x) < 1e-7 && Math.abs((-ball.z - 0.017) * player.root.scale.z - 0.036) < 1e-7)
+      for (let ms = 1; ms <= 20; ms++) {
+        sample(player, g, ms / 1000)
+        const local = bat.worldToLocal(new Vector3().copy(r.at(ms / 1000)))
+        const gap = Math.hypot(
+          Math.max(0, Math.abs(local.x) - 0.054),
+          Math.max(0, -local.y - 0.736),
+          Math.max(0, -local.z - 0.017),
+        )
+        assert.ok(gap * player.root.scale.z >= 0.036, type + ' catches the departing ball')
+      }
+    }
+  }
+})

@@ -73,10 +73,16 @@ export function battingPose(g, u, scale, clock) {
   // Estimate the horizontal face normal from the change in ball velocity.
   // Both speeds are in km/h. An edge glances away from the face.
   let deflection
-  if (result?.hit && !result.edge && result.speed && (shot?.type === 'drive' || shot?.type === 'defend')) {
+  if (
+    result?.hit &&
+    !result.edge &&
+    result.speed &&
+    (shot?.type === 'drive' || shot?.type === 'defend' || shot?.type === 'pull' || shot?.type === 'cut')
+  ) {
     const lateral = hand * result.speed * Math.sin(result.aim)
     const forward = d.arrivalSpeed + result.speed * Math.cos(result.aim)
-    deflection = Math.max(-0.58, Math.min(0.58, Math.atan2(lateral, forward)))
+    const limit = shot.type === 'pull' || shot.type === 'cut' ? 0.9 : 0.58
+    deflection = Math.max(-limit, Math.min(limit, Math.atan2(lateral, forward)))
   }
   const finish = (time) => {
     let elapsed = time - delay

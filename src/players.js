@@ -301,24 +301,37 @@ function batting(rig, t, opts) {
   const kneel = sweep ? ramp(t, 0.16, 0.414) * (1 - ramp(y, 0.821, 1.43)) : 0
   const turn = block ? 0.04 : cut ? 0.54 : sweep ? 0.78 : pull ? 1.08 : 0.904
   const coil = 0.189 + 0.096 * back
+  // Open the chest on a pull. Reach farther forward on a cut, then
+  // blend back into the high-ball action above shoulder height.
+  const square = cut || pull ? ramp(y, 0.44, 0.82) * (1 - ramp(y, 1.47, 1.85)) : 0
+  const rotate = square * hit * (1 - follow)
   const rise = ramp(y, 1.651, 1.904) * hit * (1 - follow)
   const lean = -0.462 - 0.144 * low + 0.388 * high
   const depth = backFoot ? -0.032 + 0.104 * high : sweep ? -0.153 : -0.204 + 0.201 * high
   body(
     rig,
-    mix(pickup.x, shift * 0.83, transfer) - 0.018 * loaded + 0.016 * back + 0.034 * rise * ramp(x, 0.5, 0.85),
+    mix(pickup.x, shift * 0.83, transfer) -
+      0.018 * loaded +
+      0.016 * back -
+      (cut ? 0.05 * rotate : 0) +
+      0.034 * rise * ramp(x, 0.5, 0.85),
     mix(pickup.y, 0.797 - 0.123 * low + 0.038 * high, transfer) +
       0.038 * rise +
       0.009 * loaded +
       follow * (block ? 0.009 : 0.054 + 0.069 * low) -
       kneel * (0.205 - 0.098 * low + follow * 0.038),
-    mix(pickup.z, depth, transfer) - 0.031 * rise + (0.006 + 0.047 * back) * loaded,
+    mix(pickup.z, depth, transfer) -
+      0.031 * rise -
+      (cut ? 0.255 : 0.042) * rotate +
+      (0.006 + 0.047 * back) * loaded,
     pickup.yaw -
       coil * loaded +
+      (cut ? 0.14 : 0.25) * rotate +
       hit * (backFoot ? 0.77 : sweep ? 0.823 : 0.439 + 0.18 * high) +
       follow * (turn - (block ? 0 : aim * 0.213)),
     mix(pickup.lean, lean, hit) -
-      0.026 * loaded +
+      0.026 * loaded -
+      (cut ? 0.32 : 0.04) * rotate +
       follow * (block ? 0.035 : 0.313 - 0.19 * high) +
       0.071 * kneel,
     mix(pickup.roll, 0.079, hit) +
@@ -402,10 +415,29 @@ function batting(rig, t, opts) {
     strike.set(strike.x * cos - strike.z * sin, strike.y, strike.z * cos + strike.x * sin)
     faceTurn = Math.asin(clamp(normalX / Math.hypot(strike.y, strike.z), -1, 1))
   }
+  // Build the blade in the plane of the striking face. The cut angles
+  // the toe back toward point, the pull takes it out in front.
+  let squareFace
+  if (square) {
+    const angle = cut ? 0.22 : clamp(opts.deflection ?? aim * 0.51, -0.89, -0.55)
+    const lift = cut ? -0.21 : loft ? 0.12 : -0.05
+    const slope = clamp((1.22 - y) * 0.58 + 0.084 + (cut ? 0.3 : 0), -0.23, 0.94)
+    const sn = Math.sin(angle),
+      cs = Math.cos(angle)
+    const side = Math.cos(slope),
+      tip = Math.sin(slope)
+    const up = Math.sin(lift)
+    const flat = Math.cos(lift)
+    const axis = v(cs * side + sn * up * tip, -flat * tip, sn * side - cs * up * tip)
+    strike.lerp(axis, square).normalize()
+    squareFace = Math.atan2(-sn * flat, -up * axis.z - cs * flat * axis.y)
+    spot = mix(spot, cut ? 0.325 + 0.12 * ramp(x, 0.42, 1.07) : 0.435 + 0.09 * ramp(x, 0.4, 1), square)
+  }
   const pitch = Math.atan2(-strike.z, -strike.y)
   const bank = Math.asin(strike.x)
   const roll = clamp(Math.atan2(Math.sin(pitch) * strike.x, Math.cos(pitch)), -1.52, 1.52)
-  const face = (roll - (block ? 0.018 : 0.232 * across)) * (1 - align) - faceTurn
+  let face = (roll - (block ? 0.018 : 0.232 * across)) * (1 - align) - faceTurn
+  if (square) face = mix(face, squareFace, square)
   // Contact is the centre of the ball. Place the flat willow face, 17 mm
   // in front of the bat axis, tangent to the ball at the hitting instant.
   const edge = v(1, 0, 0).addScaledVector(strike, -strike.x).normalize()
@@ -601,6 +633,12 @@ function batting(rig, t, opts) {
     }
     twist[0] += 0.22 * rollOver
     twist[1] -= 0.1 * rollOver
+  }
+  if (cut && square) {
+    // Fold the lower elbow under the grip until the toe has cleared it.
+    const pose = ramp(t, 0.32, 0.43) * (1 - ramp(t, 0.47, 0.56)) * square
+    elbows[0] += 0.86 * pose
+    elbows[1] -= 1.89 * pose
   }
   const direction = bladeDirection(motion.x, motion.y)
   hold(rig, grip, direction, motion.z, elbows, reach, twist, !cross)
