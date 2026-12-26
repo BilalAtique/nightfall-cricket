@@ -539,3 +539,18 @@ test('both wrists stay aligned with the glove heels during the shared pickup', (
     })
   }
 })
+
+test('the shoulders coil under a steady head before choosing a shot', () => {
+  const player = createPlayer({ role: 'batter' })
+  const head = player.root.getObjectByName('head')
+  const torso = player.root.getObjectByName('jersey & pelvis')
+  player.pose('guard', 0, { ready: 1 })
+  const eyes = head.position.clone()
+  const shoulderLine = torso.rotation.y
+  for (let frame = 1; frame <= 32; frame++) {
+    player.pose('shot', frame / 200)
+    assert.ok(head.position.distanceTo(eyes) < 0.018, 'head drift at pickup frame ' + frame)
+  }
+  assert.ok(Math.abs(torso.rotation.y - shoulderLine) > 0.12, 'shoulders should still rotate')
+  assert.ok(player.batTip.getWorldPosition(new Vector3()).y > 1.18, 'bat must rise into the load')
+})

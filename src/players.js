@@ -286,6 +286,8 @@ function batting(rig, t, opts) {
   const high = ramp(y, 0.46, 1.26)
   const low = 1 - ramp(y, 0.06, 0.42)
   const shift = clamp((x - 0.32) * 0.7, -0.32, 0.3 + 0.071 * high)
+  // As the shoulders coil, counterbalance with the hips and the lead
+  // shoulder. The eyes stay over the same line until the stride begins.
   const loaded = Math.sin(PI * ramp(t, 0, 0.415))
   const stride = ramp(t, 0.16, 0.405)
   const transfer = ramp(t, 0.172, 0.424)
@@ -300,22 +302,23 @@ function batting(rig, t, opts) {
   const depth = backFoot ? -0.032 + 0.104 * high : sweep ? -0.153 : -0.204 + 0.201 * high
   body(
     rig,
-    mix(pickup.x, shift * 0.83, transfer) + 0.016 * back + 0.034 * rise * ramp(x, 0.5, 0.85),
+    mix(pickup.x, shift * 0.83, transfer) - 0.018 * loaded + 0.016 * back + 0.034 * rise * ramp(x, 0.5, 0.85),
     mix(pickup.y, 0.797 - 0.123 * low + 0.038 * high, transfer) +
       0.038 * rise +
-      0.023 * loaded +
+      0.009 * loaded +
       follow * (block ? 0.009 : 0.054 + 0.069 * low) -
       kneel * (0.205 - 0.098 * low + follow * 0.038),
-    mix(pickup.z, depth, transfer) - 0.031 * rise + (0.052 + 0.047 * back) * loaded,
+    mix(pickup.z, depth, transfer) - 0.031 * rise + (0.006 + 0.047 * back) * loaded,
     pickup.yaw -
       coil * loaded +
       hit * (backFoot ? 0.77 : sweep ? 0.823 : 0.439 + 0.18 * high) +
       follow * (turn - (block ? 0 : aim * 0.213)),
     mix(pickup.lean, lean, hit) -
-      0.042 * loaded +
+      0.026 * loaded +
       follow * (block ? 0.035 : 0.313 - 0.19 * high) +
       0.071 * kneel,
     mix(pickup.roll, 0.079, hit) +
+      0.086 * loaded +
       (backFoot ? -0.119 : sweep ? -0.113 : 0.096) * hit -
       follow * (block ? 0.025 : 0.158),
     mix(pickup.look, -0.113, hit) -
@@ -461,6 +464,10 @@ function batting(rig, t, opts) {
     [0.744, finishPitch, finishBank, block ? face : -0.247],
     [1, block ? pitch : finishPitch + 0.214, finishBank, block ? face : -0.223],
   ])
+  // Carry the hands with the chest until the bat starts down. Otherwise
+  // the top arm straightens and the bottom wrist folds under the handle.
+  const gather = loaded * (1 - ramp(t, 0.23, 0.374))
+  grip.z -= 0.062 * gather
   const direction = bladeDirection(motion.x, motion.y)
   // Keep the rear elbow tucked through the shared pickup. Open it only
   // as the chosen shot starts to pull the handle away from the ribs.
@@ -487,12 +494,14 @@ function batting(rig, t, opts) {
   const elbows = [
     top +
       load * 0.284 +
+      0.095 * gather +
       0.36 * (cross || block ? 0 : 1) * ramp(t, 0.445, 0.49) * (1 - ramp(t, 0.491, 0.56)) +
       0.72 * ramp(t, 0.206, 0.29) * (1 - ramp(t, 0.383, 0.453)) +
       (cross ? 0.26 : -0.29) * drive +
       leadOut * 0.69,
     bottom -
-      0.3 * load +
+      0.3 * load -
+      0.124 * gather +
       (cross ? 1.24 : 1.03) * drive +
       wristTurn * 1.19 +
       leadOut * (sweep ? 1.29 : cross ? 0.53 : -0.16) +
