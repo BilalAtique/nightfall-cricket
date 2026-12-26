@@ -11,6 +11,7 @@ import { World } from './world.js'
 import { defaults, teams, start, current, record, career, changeEnds, adjudicate } from './match.js'
 import { makeDelivery, stepOut, attackSpin, resolveShot, chooseShot } from './sim.js'
 import { controls, action, feedback, formation, tactics, dragFielder } from './controls.js'
+import { battingStep } from './batting.js'
 import { sound } from './sound.js'
 
 const $ = (id) => document.getElementById(id)
@@ -608,7 +609,7 @@ function advance(dt) {
         : batting
           ? { club: 0.4, pro: 0.6, elite: 0.84 }[m.c.difficulty]
           : 0.81
-  g.time += dt * (replay && g.rate ? g.rate : g.running && !replay && u > 0 ? 0.94 : speed)
+  g.time += battingStep(g, u, dt, replay && g.rate ? g.rate : g.running && !replay && u > 0 ? 0.94 : speed)
   // Render the instant of impact even when two frames straddle it.
   if (u < 0 && g.time >= d.contactTime) g.time = d.contactTime
   runningUI()
@@ -697,7 +698,7 @@ function playClips(now) {
   const slow =
     (before > -0.22 && before < 0.27) ||
     ((r.stumping || r.wicket === 'Run out') && Math.abs(before - r.duration) < 0.21)
-  s.time += clamp((now - lastFrame) / 1000, 0, 0.068) * (slow ? 0.35 : 1.27)
+  s.time += battingStep(s, before, clamp((now - lastFrame) / 1000, 0, 0.068), slow ? 0.35 : 1.27)
   lastFrame = now
   if (before < 0 && s.time >= d.contactTime) s.time = d.contactTime
   const u = s.time - d.contactTime

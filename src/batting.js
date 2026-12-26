@@ -24,6 +24,19 @@ function pickup(time, start) {
   return { phase, speed: rate * Math.min(1, edge / ramp) }
 }
 
+// A very late hit can leave less than a display frame until contact.
+// Stretch only the committed portion in automatic playback. Preserve
+// explicit replay rates and any time in this frame before the tap.
+export function battingStep(g, u, dt, rate) {
+  const step = dt * rate
+  if (u >= 0 || !(g.r || g.pending)?.hit || !(g.shot?.timing > 0) || (g.replay && g.rate)) return step
+  const remaining = Math.max(0.001, 0.145 - g.shot.timing)
+  const limit = remaining / 0.125
+  if (limit >= rate || u + step <= -remaining) return step
+  const beforeTap = Math.max(0, -remaining - u)
+  return beforeTap + (dt - beforeTap / rate) * limit
+}
+
 // Measure from the instant the ball reaches the striker. The live batter
 // doesn't know the chosen shot until the tap. A replay does, so both must
 // share the same pickup until that instant.

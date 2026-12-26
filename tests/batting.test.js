@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Scene, Vector3 } from 'three'
-import { battingPose } from '../src/batting.js'
+import { battingPose, battingStep } from '../src/batting.js'
 import { createBatPath } from '../src/bat-path.js'
 import { createPlayer } from '../src/players.js'
 import { makeDelivery, stepOut } from '../src/sim.js'
@@ -341,4 +341,21 @@ test('a late attacking stroke shortens the backlift without moving contact or an
   assert.ok(sample(player, miss, 0.03).y > 1.5)
   const stand = sample(player, onTime, -0.091)
   assert.ok(stand.y > 1.5, 'time to lift the bat on a normal drive')
+})
+
+test('automatic playback shows the last part of a late shot without slowing the input window', () => {
+  const dt = 1 / 60,
+    rate = 0.4
+  const g = { shot: { timing: 0.143 }, pending: { hit: true } }
+  assert.equal(battingStep(g, -0.01, dt, rate), dt * rate)
+  assert.equal(battingStep(g, 0, dt, rate), dt * rate)
+  assert.equal(battingStep({ ...g, shot: null }, -0.001, dt, rate), dt * rate)
+  assert.equal(battingStep({ ...g, pending: { hit: false } }, -0.001, dt, rate), dt * rate)
+  assert.equal(battingStep({ ...g, rate: 0.25, replay: true }, -0.001, dt, 0.25), dt * 0.25)
+  const step = battingStep(g, -0.002, dt, rate)
+  assert.ok(step > 0 && step < 0.002 / 7)
+  const replay = { shot: g.shot, r: g.pending, replay: true }
+  const cross = battingStep(replay, -0.004, dt, rate)
+  assert.ok(cross > 0.002 && cross < 0.002 + step)
+  assert.equal(battingStep({ ...g, shot: { timing: 0 } }, -0.002, dt, rate), dt * rate)
 })
