@@ -54,8 +54,21 @@ export function createBatPath(scene) {
       previous = g.shot
       blade.length = 0
     }
-    const index = (elapsed - begin) * hz
-    const at = (n) => (blade[n] ??= sample(g, player, delay + begin + n / hz))
+    // A late hit can compress the entire downswing into a millisecond.
+    // Give that arc the same samples as a normal pickup. Keep contact on
+    // a cache boundary and return to real time as the ball leaves.
+    const span = (frames - 1) / hz
+    const duration = g.r?.hit ? Math.min(span, Math.max(0.001, 0.145 - (g.shot?.timing ?? 0))) : span
+    const extra = span - duration
+    const phase = elapsed < -duration ? elapsed - extra : elapsed < 0 ? (elapsed * span) / duration : elapsed
+    const origin = begin - span
+    const index = (phase - origin) * hz
+    const at = (n) => {
+      if (blade[n]) return blade[n]
+      const tick = origin + n / hz
+      const time = tick < -span ? tick + extra : tick < 0 ? (tick * duration) / span : tick
+      return (blade[n] = sample(g, player, delay + Math.max(begin, time)))
+    }
     for (let i = 0; i < frames; i++) {
       const frame = Math.max(0, index - (frames - 1 - i))
       const n = Math.floor(frame)

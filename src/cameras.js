@@ -29,29 +29,29 @@ export function cameraFor(g, u, pos, signal, from, to, head, grip) {
   if (g.technique) {
     const z = 9.05 - (g.d.advance || 0)
     if (angle === 'grip') {
-      // A level horizon leaves the hands free to rotate around the handle.
+      // Look over the leading forearm so both gloves stay visible on a pull.
       grip.getWorldPosition(to)
-      from.set(to.x + hand * 1.18, to.y + 0.25, to.z - 1.17)
+      from.set(to.x + hand * 0.65, to.y + 0.9, to.z - 1.53)
       to.y -= 0.031
-      return 22.5
+      return 20.75
     }
     if (angle === 'blade') {
       // Hold the point of impact for individual frames. Widen to show the
       // feet and hands as the player scrubs away from the ball.
       const c = g.d.contact
-      const wide = smooth((Math.abs(u) - 0.026) / 0.17)
-      to.set(mix(c.x, -0.05 * hand, wide), mix(c.y + 0.055, 0.95, wide), mix(c.z, z, wide))
+      const wide = smooth((Math.abs(u) - 0.011) / 0.155)
+      to.set(mix(c.x, -0.05 * hand, wide), mix(c.y - 0.025, 0.86, wide), mix(c.z, z, wide))
       from.set(
-        to.x + hand * mix(1.18, 3.69, wide),
-        to.y + mix(0.29, 0.38, wide),
-        to.z - mix(1.43, 3.42, wide),
+        to.x + hand * mix(1.26, 3.69, wide),
+        to.y + mix(0.13, 0.38, wide),
+        to.z - mix(1.64, 3.42, wide),
       )
       return mix(24, 36.4, wide)
     }
     if (angle === 'front') from.set(0.57 * hand, 1.09, z - 5.13)
     else if (angle === 'behind') from.set(2.46 * hand, 1.65, z + 4.42)
     else from.set(4.94 * hand, 1.27, z - 0.79)
-    to.set(-0.05 * hand, 0.95, z)
+    to.set(-0.05 * hand, 0.86, z)
     return 36.4
   }
   let fov = 41

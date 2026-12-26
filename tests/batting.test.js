@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { PerspectiveCamera, Scene, Triangle, Vector3 } from 'three'
+import { PerspectiveCamera, Raycaster, Scene, Triangle, Vector3 } from 'three'
 import { battingPose, battingStep } from '../src/batting.js'
 import { cameraFor } from '../src/cameras.js'
 import { createBatPath } from '../src/bat-path.js'
@@ -118,6 +118,68 @@ test('Helmet keeps the approaching ball above the timing meter and follows the d
           type + ' outside clear area at ' + ms + ' ms',
         )
       }
+    }
+  }
+})
+
+test('Grip shows both gloves through a pull and Blade leaves room above the replay bar', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    player.root.scale.set(hand, 1, 1)
+    const d = makeDelivery({ seed: 22, hand, style: 'slower' })
+    const shot = chooseShot({ delivery: d, seed: 22 })
+    const r = resolveShot({ delivery: d, ...shot })
+    assert.equal(shot.type, 'pull')
+    const arms = player.root.children.filter((o) => o.name === 'forearm' || o.name === 'sleeve')
+    const gloves = player.root.children.filter((o) => o.name === 'hand')
+    assert.equal(gloves.length, 2)
+    assert.equal(arms.length, 4)
+    for (const ms of [0, 35, 50, 62, 80, 100, 140]) {
+      const { camera } = battingView(player, { d, shot, r }, ms / 1000, 'grip')
+      player.root.updateMatrixWorld()
+      for (const glove of gloves) {
+        const centre = glove.getWorldPosition(new Vector3())
+        const direction = centre.clone().sub(camera.position)
+        const ray = new Raycaster(
+          camera.position,
+          direction.clone().normalize(),
+          camera.near,
+          direction.length() - 0.065,
+        )
+        assert.equal(ray.intersectObjects(arms).length, 0, 'forearm covered the glove at ' + ms)
+        assert.ok(Math.abs(centre.project(camera).y) < 0.45)
+      }
+    }
+    const ball = makeDelivery({ seed: 19, style: 'pace', speed: 140, line: 0, length: 6.3, hand })
+    const drive = { type: 'drive', aim: 0, timing: 0 }
+    const state = { d: ball, shot: drive, r: resolveShot({ delivery: ball, ...drive }) }
+    for (const ms of [-28, -16, -8, 0, 8, 16]) {
+      const view = battingView(player, state, ms / 1000, 'blade')
+      const centre = view.ball.project(view.camera)
+      assert.ok(centre.y > -0.57 && Math.abs(centre.x) < 0.88, 'ball masked at ' + ms)
+    }
+  }
+})
+
+test('a late nick leaves a curved trace through the downswing even on a paused replay', () => {
+  const scene = new Scene()
+  const draw = createBatPath(scene)
+  const points = scene.children[0].geometry.attributes.position
+  const player = createPlayer({ role: 'batter' })
+  const d = makeDelivery({ seed: 1010, style: 'spin', hand: -1 })
+  player.root.scale.x = -1
+  const shot = chooseShot({ delivery: d, seed: 1010 })
+  const r = resolveShot({ delivery: d, ...shot })
+  assert.ok(r.edge && shot.timing > 0.14)
+  const g = { d, shot, r, technique: true, path: true }
+  for (const u of [0, 0.009, -0.00047, 0]) {
+    draw(g, player, u)
+    const tip = new Vector3().fromBufferAttribute(points, points.count - 1)
+    assert.ok(tip.distanceTo(sample(player, g, u)) < 1e-6)
+    for (let j = 5; j < points.count; j += 3) {
+      const a = new Vector3().fromBufferAttribute(points, j - 3)
+      const b = new Vector3().fromBufferAttribute(points, j)
+      assert.ok(a.distanceTo(b) < 0.32, 'trace jumps from pickup to contact')
     }
   }
 })
