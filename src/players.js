@@ -1217,7 +1217,12 @@ function runnerWrist(phase, i, approach) {
   return v((2 * i - 1) * (0.231 - 0.055 * d), 1.101 + 0.245 * d, -0.28 - 0.285 * d)
 }
 
-function bowling(rig, t, { runPhase, spin = false }) {
+// Ball centre in the bare hand, between the thumb and the two seam fingers.
+// The palm faces local -Z. Use the same socket from the run-up to release.
+const seamGrip = new Vector3(-0.01, 0.061, -0.06)
+const deliveryFrame = new Object3D()
+
+function bowling(rig, t, { runPhase, spin = false, tangent }) {
   const phase = (runPhase ?? 0) * 2 * PI
   const approach = spin && runPhase < 0
   const run = runPhase == null ? 0 : 1 - ramp(t, 0, 0.206) + ramp(t, 0.86, 1)
@@ -1292,15 +1297,29 @@ function bowling(rig, t, { runPhase, spin = false }) {
   const radius = mix(line.length(), 0.699, extend * Math.min(1, Math.abs(t - 0.72) * 22))
   line.normalize()
   ball.copy(shoulder).addScaledVector(line, radius)
+  // The authored arc passes through release. Match its tangent to this
+  // delivery as the wrist snaps through, without moving either endpoint.
+  if (tangent) {
+    ball.lerp(tangent, (1 - Math.abs(t - 0.72) * (0.81 / 0.024)) ** 2)
+    line.subVectors(ball, shoulder).normalize()
+  }
+  const hand = rig.arms[1][2]
+  const turn = hand ? ramp(t, 0.537, 0.667) * (1 - ramp(t, 0.78, 0.883)) : 0
   const palm = v()
     .copy(ball)
     .addScaledVector(line, -0.034 * (1 - run))
-  arm(rig, 1, palm, v(1, -0.398, 0.419).lerp(v(0.16, -1, 0.98), run))
-  const hand = rig.arms[1][2]
-  if (hand) {
-    hand.rotateY((spin ? 1.55 : 0.43) * (ramp(t, 0.404, 0.71) - 1.42 * ramp(t, 0.707, 0.81)) * (1 - run))
-    hand.rotateX(-0.338 * ramp(t, 0.669, 0.72) * (1 - ramp(t, 0.72, 0.83)))
+  if (turn) {
+    // Carry the palm around the arm circle, facing down the wicket
+    // at release. The spinner rolls farther over the side of the ball.
+    frame(deliveryFrame, line, v(0, -line.z, line.y))
+    const snap = ramp(t, 0.677, 0.777)
+    deliveryFrame.rotateY(spin ? 0.57 - 1.25 * snap : 0.12 - 0.31 * snap)
+    deliveryFrame.rotateX(0.21 - 0.65 * snap)
+    const socket = v().copy(seamGrip).applyQuaternion(deliveryFrame.quaternion)
+    palm.lerp(v().subVectors(ball, socket), turn)
   }
+  arm(rig, 1, palm, v(1, -0.398, 0.419).lerp(v(0.16, -1, 0.98), run))
+  if (turn) hand.quaternion.slerp(deliveryFrame.quaternion, turn)
   rig.hand.position.copy(ball)
 }
 
@@ -1813,8 +1832,24 @@ export function createPlayer(options = {}) {
   }
   function pose(action, t, opts) {
     solve(action, t, opts)
+    if (role === 'bowler' && (action === 'bowl' || action === 'run' || action === 'idle')) {
+      const hand = rig.arms[1][2]
+      if (hand) {
+        rig.hand.position.copy(seamGrip).applyQuaternion(hand.quaternion).add(hand.position)
+        rig.hand.quaternion.copy(hand.quaternion)
+        rig.hand.rotateZ(PI / 2)
+      }
+    }
     // Only upload elbow geometry for the final pose, never a blend source.
     if (rig.bat) for (const arm of rig.arms) arm.flex()
+  }
+  // Seed flight from the exact seam orientation at release, even when
+  // jumping straight into a replay without rendering the run-up.
+  if (role === 'bowler') {
+    rig.hand.release = [false, true].map((spin) => {
+      pose('bowl', 0.72, { spin })
+      return new Quaternion().setFromAxisAngle(handleAxis, PI).multiply(rig.hand.quaternion)
+    })
   }
   pose(rig.bat ? 'stance' : 'idle', 0)
   return { root: rig.root, pose, batTip, batBase, hand: rig.hand }

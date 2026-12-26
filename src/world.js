@@ -12,6 +12,7 @@ const V = T.Vector3,
   PI = Math.PI,
   clamp = (x) => Math.min(1, Math.max(0, x)),
   mix = (a, b, u) => a + (b - a) * u
+const spinAxis = new V()
 const smooth = (x) => clamp(x) ** 2 * (3 - 2 * clamp(x))
 
 function place(player, x, z, yaw, action, t, opts) {
@@ -418,15 +419,39 @@ export class World {
         const progress = 0.72 + time / 0.81
         const step = clamp(time / 0.4)
         const shift = time < 0 ? time * pace : step * 2.35
-        place(
-          player,
-          0.8 + step * 0.55,
-          -8.95 + shift,
-          PI,
-          progress < 0 || time > 0.227 ? 'run' : 'bowl',
-          progress < 0 || time > 0.227 ? time * 2.36 : progress,
-          { runPhase: time * 2.36, spin },
-        )
+        const runPhase = time * 2.36
+        if (progress >= 1) {
+          const brace = smooth((time - 0.227) / 0.173)
+          place(
+            player,
+            0.8 + step * 0.55,
+            -8.95 + shift,
+            mix(PI, Math.atan2(x, z - 9), brace),
+            'ready',
+            clock + 0.3,
+            { from: { action: 'run', t: runPhase }, blend: brace },
+          )
+        } else if (progress < 0) {
+          const start = smooth((time + 1.42) / 0.2)
+          place(player, 0.8, -8.95 + shift, PI, 'run', runPhase, {
+            spin,
+            from: start < 1 ? { action: 'idle', t: clock } : null,
+            blend: start,
+          })
+        } else {
+          const opts = { runPhase, spin }
+          if (Math.abs(time) < 0.024) {
+            // Convert the launch velocity into the moving bowler's space.
+            const next = d.at(0.001)
+            const k = time * 1000
+            opts.tangent = new V(
+              0.25 + step * 0.55 - k * (next.x - d.release.x),
+              d.release.y + k * (next.y - d.release.y),
+              -0.25 + shift - k * (next.z - d.release.z),
+            )
+          }
+          place(player, 0.8 + step * 0.55, -8.95 + shift, PI, 'bowl', progress, opts)
+        }
         return
       }
       let yaw = Math.atan2(x, z - 9),
@@ -602,7 +627,18 @@ export class World {
       !(r?.fielderIndex >= 0 && !r.throwTime && u > (r.stumping ? r.duration : r.fieldTime) + 0.03)
     const rev = d.style === 'spin' ? 2 * Math.PI * 23 : 2 * Math.PI * 12
     ball.setWear(d.wear)
-    ball.rotation.set((time - Math.max(0, u) * 0.44) * rev, 0.34 * d.direction, 0.45)
+    const bowlingHand = this.field[1].hand
+    if (time < 0) bowlingHand.getWorldQuaternion(ball.quaternion)
+    else {
+      // No spin inside the fingers. Stop accumulating revolutions on a
+      // take, then resume when the return throw actually leaves the hand.
+      const held = r && r.fielderIndex >= 0 ? Math.max(0, Math.min(u, r.throwTime ?? u) - r.fieldTime) : 0
+      const transfer = r?.collectTime == null ? 0 : Math.max(0, u - r.collectTime)
+      const turns = (time - Math.max(0, u) * 0.44 - (held + transfer) * 0.56) * rev
+      spinAxis.set(1, d.style === 'spin' ? d.direction * 0.82 : 0, 0).normalize()
+      ball.quaternion.setFromAxisAngle(spinAxis, turns)
+      ball.quaternion.multiply(bowlingHand.release[Number(d.style === 'spin')])
+    }
     const magnification = Math.tan((this.camera.fov * PI) / 360)
     const minimum = g.replay ? 0.178 : 0.244
     const distance = pos.distanceTo(this.camera.position)

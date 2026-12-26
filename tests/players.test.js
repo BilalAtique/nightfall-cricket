@@ -795,3 +795,44 @@ test('the keeper reads the flight square, gathers both ways and stays with the b
     }
   }
 })
+
+test('the seam stays between the bowling fingers and the ball follows the wrist out of the hand', () => {
+  const bowler = actor('bowler', 1, 1)
+  const palm = bowler.root.children.filter((m) => m.name === 'hand')[1]
+  const vertices = palm.geometry.attributes.position
+  const world = {
+    striker: actor('batter', 1, 1),
+    partner: actor('batter', -1, 1),
+    ump: actor('umpire', 1, 1),
+    field: [actor('keeper', 1, 1), bowler],
+  }
+  for (const style of ['pace', 'spin', 'slower']) {
+    const d = makeDelivery({ seed: 5, style })
+    const field = defaultField(d.keeperZ)
+    const frame = (time) => {
+      World.prototype.players.call(world, { d, field, time }, time - d.contactTime, time + 2)
+      return bowler.hand.getWorldPosition(new Vector3())
+    }
+    const socket = palm.worldToLocal(frame(-1.1))
+    const vertex = new Vector3()
+    let nearest = Infinity
+    for (let j = 0; j < vertices.count; j++) {
+      nearest = Math.min(nearest, vertex.fromBufferAttribute(vertices, j).distanceTo(socket))
+    }
+    assert.ok(nearest > 0.033 && nearest < 0.038)
+    for (let i = -120; i <= 0; i++) {
+      assert.ok(palm.worldToLocal(frame(i / 100)).distanceTo(socket) < 1e-6)
+    }
+    const previous = frame(-0.001)
+    const release = frame(0)
+    assert.ok(release.distanceTo(d.at(0)) < 1e-7)
+    const seam = bowler.hand.getWorldQuaternion(palm.quaternion.clone())
+    assert.ok(seam.angleTo(bowler.hand.release[Number(style === 'spin')]) < 1e-6)
+    const velocity = new Vector3().subVectors(d.at(0.001), d.at(0))
+    assert.ok(velocity.distanceTo(release.sub(previous)) < 0.002)
+    frame(0.399)
+    const follow = palm.getWorldPosition(new Vector3())
+    frame(0.4)
+    assert.ok(follow.distanceTo(palm.getWorldPosition(new Vector3())) < 0.015)
+  }
+})
