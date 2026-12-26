@@ -217,7 +217,7 @@ function bladeDirection(pitch, bank) {
 // the first frame of every stroke and the return to the crease.
 const frontBoot = { x: -0.04, z: -0.196, yaw: -1.248 }
 const backBoot = { x: -0.018, z: 0.186, yaw: -1.542 }
-const guardElbows = [2.94, -1.22]
+const guardElbows = [3.216, -1.568]
 const pickup = {
   x: -0.059,
   y: 0.892,
@@ -228,9 +228,9 @@ const pickup = {
   look: -0.084,
   tilt: -0.099,
   headRoll: 0.022,
-  grip: new Vector3(0.402, 0.914, 0.127),
-  pitch: -1.244,
-  bank: 0.297,
+  grip: new Vector3(0.459, 0.943, 0.061),
+  pitch: -1.11,
+  bank: 0.22,
 }
 
 function guardTargets(ready = 0, breath = 0) {
@@ -416,8 +416,8 @@ function batting(rig, t, opts) {
   // the swing close to the pad. An attacking shot keeps its longer arc.
   const grip = curve(t, [
     [0, pickup.grip.x, pickup.grip.y, pickup.grip.z],
-    [0.16, 0.447, 1.004, 0.165],
-    [0.166, 0.448, 1.008, 0.168],
+    [0.16, 0.493, 1.017, 0.148],
+    [0.166, 0.495, 1.021, 0.151],
     [0.259, 0.55 + shift * 0.19, (block ? 0.942 : 1.083) + 0.132 * high, block ? -0.028 : 0.167],
     [
       0.357,
@@ -440,8 +440,8 @@ function batting(rig, t, opts) {
   const finishBank = block ? bank : sweep ? -1.031 : pull ? -0.927 : cut ? -0.431 : -0.521 + 0.275 * across
   const motion = curve(t, [
     [0, pickup.pitch, pickup.bank, 0],
-    [0.16, -1.914, 0.221, -0.22],
-    [0.166, -1.94, 0.22, -0.228],
+    [0.16, -1.914, 0.18, -0.22],
+    [0.166, -1.94, 0.182, -0.228],
     [0.251, block ? -1.417 : backFoot ? -2.174 : -2.537, 0.222 + 0.114 * back, -0.405],
     [0.325, block ? -0.78 : -2.105, 0.27 + 0.13 * back, -0.217],
     [
@@ -462,10 +462,15 @@ function batting(rig, t, opts) {
     [1, block ? pitch : finishPitch + 0.214, finishBank, block ? face : -0.223],
   ])
   const direction = bladeDirection(motion.x, motion.y)
+  // Keep the rear elbow tucked through the shared pickup. Open it only
+  // as the chosen shot starts to pull the handle away from the ribs.
+  const unfold = ramp(t, 0.16, 0.259)
   const top =
-    mix(guardElbows[0], block ? 2.423 : backFoot ? 2.626 : sweep ? 2.318 : 2.185, hit) +
+    mix(guardElbows[0], 2.94, unfold) +
+    ((block ? 2.423 : backFoot ? 2.626 : sweep ? 2.318 : 2.185) - 2.94) * hit +
     follow * (block ? 0.066 : cross ? 0.39 : 0.739)
-  const bottom = mix(guardElbows[1], -1.212, hit) + 0.196 * loaded - follow * (block ? 0.05 : 1.154)
+  const bottom =
+    mix(guardElbows[1], -1.22 + 0.196 * loaded, unfold) + 0.008 * hit - follow * (block ? 0.05 : 1.154)
   const reach = ramp(t, 0.377, 0.45) * (1 - ramp(t, 0.45, 0.522))
   // Keep the upper elbow clear of the ribs while loading. On a cross-bat
   // shot, shorten the extension as the bottom wrist comes over the top.
@@ -481,7 +486,7 @@ function batting(rig, t, opts) {
   else if (!block) grip.x += 0.043 * ramp(t, 0.45, 0.493) * (1 - ramp(t, 0.492, 0.589))
   const elbows = [
     top +
-      load * 0.31 +
+      load * 0.284 +
       0.36 * (cross || block ? 0 : 1) * ramp(t, 0.445, 0.49) * (1 - ramp(t, 0.491, 0.56)) +
       0.72 * ramp(t, 0.206, 0.29) * (1 - ramp(t, 0.383, 0.453)) +
       (cross ? 0.26 : -0.29) * drive +

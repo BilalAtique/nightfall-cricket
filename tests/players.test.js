@@ -291,9 +291,16 @@ function comparePoses(player, first, second) {
 }
 
 test('the walk-in locks each planted shoe, clears the wickets, taps guard and settles into stance', () => {
-  for (const hand of [1, -1]) {
+  // The wickets stay fixed in world space while the reach of the bat
+  // varies with the player's height. Exercise both ends of the roster.
+  for (const [hand, scale] of [
+    [1, 0.961],
+    [-1, 0.961],
+    [1, 1.039],
+    [-1, 1.039],
+  ]) {
     const player = createPlayer({ role: 'batter', hand, detail: hand < 0 ? 'low' : 'high' })
-    player.root.scale.set(hand * 1.03, 1.03, 1.03)
+    player.root.scale.set(hand * scale, scale, scale)
     const shoes = player.root.children.filter((m) => m.name === 'shoe')
     const planted = [null, null]
     const toe = new Vector3()
@@ -301,7 +308,7 @@ test('the walk-in locks each planted shoe, clears the wickets, taps guard and se
     for (let frame = 0; frame <= 200; frame++) {
       const t = frame / 200
       const offset = walkInOffset(t)
-      player.root.position.set(hand * (-0.32 + offset.x * 1.03), 0, 9.3 + offset.z * 1.03)
+      player.root.position.set(hand * (-0.32 + offset.x * scale), 0, 9.3 + offset.z * scale)
       player.pose('walkIn', t)
       player.batTip.getWorldPosition(toe)
       assert.ok(toe.y > 0)
@@ -510,5 +517,25 @@ test('the guard keeps both feet under the shoulders and the blade outside the re
         assert.ok((toe.x - ankle.x) * hand > 0.25)
       }
     }
+  }
+})
+
+test('both wrists stay aligned with the glove heels during the shared pickup', () => {
+  const player = createPlayer({ role: 'batter' })
+  const arms = player.root.children.filter((node) => node.name === 'forearm')
+  const gloves = player.root.children.filter((node) => node.name === 'hand')
+  // Local palm directions from the heel to the middle knuckles, in mm.
+  // Measure in the glove frame so normal rotation of the whole bat is free.
+  const palms = [new Vector3(60, -24, 5), new Vector3(46, -14, -18)]
+  for (let n = -40; n <= 16; n++) {
+    if (n <= 0) player.pose('guard', 0, { ready: 1 + n / 40 })
+    else player.pose('shot', n / 100)
+    arms.forEach((arm, i) => {
+      const axis = new Vector3(0, 1, 0)
+        .applyQuaternion(arm.quaternion)
+        .applyQuaternion(gloves[i].quaternion.clone().invert())
+      const angle = (axis.angleTo(palms[i]) * 180) / Math.PI
+      assert.ok(angle < (n <= 0 ? 43 : 49), 'wrist ' + i + ' bends ' + angle + ' degrees at frame ' + n)
+    })
   }
 })
