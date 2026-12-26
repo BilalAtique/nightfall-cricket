@@ -723,8 +723,8 @@ function frame(now) {
   if (g.phase === 'setup' && now - lastFrame < 40) return
   const dt = Math.min((now - lastFrame) / 1000, 0.068)
   lastFrame = now
+  if (g.frozen) return scene.refine(g, clock, now)
   if (g.phase === 'active' || g.phase === 'flight') scene.adapt(real)
-  if (g.frozen) return
   clock += dt
   if (g.phase === 'result') g.time += dt
   else advance(dt)

@@ -1169,3 +1169,29 @@ test('a high drive turns down into the running carry on one continuous arc', () 
     previous = bat.quaternion.clone()
   }
 })
+
+test('the loading frame prepares an empty trail and bat samples leave elbow buffers untouched', () => {
+  const scene = new Scene()
+  const draw = createBatPath(scene)
+  const ribbon = scene.children[0]
+  const player = createPlayer({ role: 'batter' })
+  const sleeve = player.root.getObjectByName('sleeve').geometry.attributes.position
+  const version = sleeve.version
+  const g = { d: makeDelivery({ seed: 3 }), shot: { type: 'drive', timing: 0 }, r: { hit: true } }
+  draw.prepare()
+  draw(g, player, -1)
+  assert.ok(ribbon.visible && ribbon.geometry.drawRange.count === 0)
+  draw(g, player, -0.9)
+  assert.ok(!ribbon.visible)
+  const review = { ...g, technique: true, path: true }
+  draw(review, player, 0)
+  assert.ok(ribbon.visible && ribbon.material.forceSinglePass)
+  assert.equal(ribbon.geometry.drawRange.count, ribbon.geometry.index.count)
+  assert.equal(sleeve.version, version)
+  const tip = new Vector3().fromBufferAttribute(
+    ribbon.geometry.attributes.position,
+    ribbon.geometry.attributes.position.count - 1,
+  )
+  assert.ok(tip.distanceTo(sample(player, review, 0)) < 1e-6)
+  assert.equal(sleeve.version, version + 1)
+})

@@ -1857,7 +1857,7 @@ export function createPlayer(options = {}) {
       gathering(rig, role, clamp(t), opts, action === 'throw')
     else fielding(rig, role, action, t)
   }
-  function pose(action, t, opts) {
+  function pose(action, t, opts, skin = true) {
     solve(action, t, opts)
     if (role === 'bowler' && (action === 'bowl' || action === 'run' || action === 'idle')) {
       const hand = rig.arms[1][2]
@@ -1868,7 +1868,7 @@ export function createPlayer(options = {}) {
       }
     }
     // Only upload elbow geometry for the final pose, never a blend source.
-    if (rig.bat) for (const arm of rig.arms) arm.flex()
+    if (rig.bat && skin) for (const arm of rig.arms) arm.flex()
   }
   // Seed flight from the exact seam orientation at release, even when
   // jumping straight into a replay without rendering the run-up.

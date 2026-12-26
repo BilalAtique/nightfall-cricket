@@ -227,10 +227,18 @@ export class World {
     this.scene.fog.color.setHex(day ? 0xc9e2f3 : 0x9bb2cb)
     this.scene.fog.density = day ? 0.0022 : 0.003
   }
-  resize() {
-    const h = this.quality === 'low' ? 460 : this.quality === 'high' ? 1200 : this.autoHeight
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, h / innerHeight))
-    this.renderer.setSize(innerWidth, innerHeight, false)
+  resize(stillTime = null) {
+    this.stillTime = stillTime
+    const h =
+      stillTime !== null
+        ? 960
+        : this.quality === 'low'
+          ? 460
+          : this.quality === 'high'
+            ? 1200
+            : this.autoHeight
+    this.canRefine = h < Math.min(960, innerHeight * devicePixelRatio)
+    this.renderer.setDrawingBufferSize(innerWidth, innerHeight, Math.min(devicePixelRatio, h / innerHeight))
     this.camera.aspect = innerWidth / innerHeight
     this.camera.updateProjectionMatrix()
   }
@@ -238,6 +246,14 @@ export class World {
     this.quality = p.graphics
     this.renderer.shadowMap.enabled = p.graphics !== 'low' && (p.graphics === 'high' || this.autoHeight > 570)
     this.resize()
+    this.batPath.prepare()
+  }
+  refine(g, clock, now) {
+    // Resolve a stopped Bat cam at phone resolution once the thumb
+    // settles. Keep live play and moving replays on the normal budget.
+    if (!this.canRefine || !g.technique || !g.frozen || now - this.lastReview < 160) return
+    this.resize(g.time)
+    this.render(g, 0, clock)
   }
   adapt(dt) {
     if (this.quality !== 'auto' || dt > 0.22 || this.autoHeight <= 455) return
@@ -626,6 +642,9 @@ export class World {
     cam.updateProjectionMatrix()
   }
   render(g, _dt, clock) {
+    const review = g.technique && g.frozen
+    if (review) this.lastReview = performance.now()
+    if (this.stillTime !== null && (!review || g.time !== this.stillTime)) this.resize()
     if (g.replay) clock = g.time + 2
     const { d, r, time, batting, replay } = g
     const u = time - d.contactTime

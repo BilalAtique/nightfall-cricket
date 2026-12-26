@@ -26,6 +26,9 @@ export function createBatPath(scene) {
     arc,
     new MeshBasicMaterial({ side: DoubleSide, transparent: true, depthWrite: false, vertexColors: true }),
   )
+  // Both sides of the thin ribbon use the same unlit vertex colours.
+  // Draw it once in stroke order rather than sorting front and back.
+  ribbon.material.forceSinglePass = true
   ribbon.frustumCulled = false
   ribbon.visible = false
   scene.add(ribbon)
@@ -39,17 +42,24 @@ export function createBatPath(scene) {
     const { action, t, opts, z } = battingPose(g, time, player.root.scale, 0)
     player.root.position.set(-0.32 * (g.d.hand ?? 1), 0, z)
     player.root.rotation.y = 0
-    player.pose(action, t, opts)
+    // Only the blade transform is sampled, never the elbow skin.
+    player.pose(action, t, opts, false)
     const toe = player.batTip.getWorldPosition(new Vector3())
     player.batBase.getWorldPosition(base)
     return [toe.clone().lerp(base, 0.72), toe.clone().lerp(base, 0.018), toe]
   }
 
-  return (g, player, u) => {
+  let warm = false
+  function draw(g, player, u) {
     const delay = g.technique ? swingDelay(g) : 0
     const elapsed = u - delay
-    ribbon.visible = !!g.technique && g.path && elapsed > begin && elapsed < end
-    if (!ribbon.visible) return
+    const show = !!g.technique && g.path && elapsed > begin && elapsed < end
+    // Bind the trail's buffers and shader on the loading frame without
+    // drawing any triangles. A frozen replay should open in one frame.
+    ribbon.visible = show || warm
+    if (warm || show) arc.setDrawRange(0, show ? indices.length : 0)
+    warm = false
+    if (!show) return
     if (g.shot !== previous) {
       previous = g.shot
       blade.length = 0
@@ -85,4 +95,8 @@ export function createBatPath(scene) {
     pos.needsUpdate = true
     ribbon.material.opacity = Math.min(1, (end - elapsed) * 10)
   }
+  draw.prepare = () => {
+    warm = true
+  }
+  return draw
 }

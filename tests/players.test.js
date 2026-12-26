@@ -871,3 +871,44 @@ test('the keeper catches with the surfaces of both gloves clear of the grass', (
     }
   }
 })
+
+test('Smooth sharpens a settled Bat cam frame once without advancing the shot', (t) => {
+  const screen = { innerHeight: 412, innerWidth: 915, devicePixelRatio: 2.625 }
+  for (const [key, value] of Object.entries(screen)) {
+    const before = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { value, configurable: true })
+    t.after(() => {
+      if (before) Object.defineProperty(globalThis, key, before)
+      else delete globalThis[key]
+    })
+  }
+  const heights = []
+  const frames = []
+  const world = Object.assign(Object.create(World.prototype), {
+    renderer: {
+      setDrawingBufferSize(w, h, ratio) {
+        assert.equal(w, screen.innerWidth)
+        heights.push(Math.round(h * ratio))
+      },
+    },
+    camera: { updateProjectionMatrix() {} },
+    quality: 'low',
+    lastReview: 100,
+    render: (g, dt) => frames.push([g.time, dt]),
+  })
+  const shot = { technique: true, frozen: true, time: 0.57 }
+  world.resize()
+  world.refine(shot, 0, 210)
+  world.refine({ ...shot, frozen: false }, 0, 270)
+  world.refine({ ...shot, technique: false }, 0, 280)
+  assert.deepEqual(heights, [460])
+  world.refine(shot, 0, 300)
+  world.refine(shot, 0, 800)
+  assert.deepEqual(heights, [460, 960])
+  assert.deepEqual(frames, [[0.57, 0]])
+  world.quality = 'high'
+  world.resize()
+  world.refine(shot, 0, 1200)
+  assert.equal(heights.length, 3)
+  assert.equal(heights[2], Math.round(screen.innerHeight * screen.devicePixelRatio))
+})
