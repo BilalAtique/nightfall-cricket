@@ -649,6 +649,61 @@ test('the ball leaves the striking face on cuts, pulls and sweeps', () => {
   }
 })
 
+test('late cuts, checked pulls and fine sweeps let the ball travel behind square', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    const bat = player.batTip.parent
+    player.root.scale.x = hand
+    for (const [seed, type, length, line, aim, timing] of [
+      [413, 'cut', 2.5, 0, 1.36, 0.104],
+      [457, 'pull', 3.5, 0.38, -1.19, -0.104],
+      [479, 'sweep', 8.53, 0.55, -1.21, -0.104],
+    ]) {
+      const spin = type === 'sweep'
+      const d = makeDelivery({
+        seed,
+        hand,
+        style: spin ? 'spin' : 'pace',
+        speed: spin ? 83 : 135,
+        length,
+        line: line * hand,
+      })
+      const shot = { type, aim: aim * hand, timing }
+      const r = resolveShot({ delivery: d, ...shot })
+      assert.ok(r.hit && !r.edge && r.at(0.01).z > d.contact.z)
+      for (const ms of [-3, -1, 0, 0.1, 1, 4, 8, 12, 16, 25, 40]) {
+        const u = ms / 1000
+        sample(player, { d, shot, r }, u)
+        const ball = bat.worldToLocal(new Vector3().copy(ms < 0 ? d.at(d.contactTime + u) : r.at(u)))
+        const gap = willowClearance(bat, ball, 1)
+        assert.ok(ms ? gap > 0 : Math.abs(gap) < 0.00001, type + ' clearance at ' + ms + ' ms was ' + gap)
+      }
+    }
+  }
+})
+
+test('a late cross-bat miss lets the rising ball past the raised handle', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    const bat = player.batTip.parent
+    for (const [seed, type, length, aim, timing, scale] of [
+      [1028, 'cut', 1.52, 1.36, 0.142, 1.039],
+      [1152, 'pull', 2.5, -1.19, 0.144, 0.961],
+    ]) {
+      player.root.scale.set(hand * scale, scale, scale)
+      const d = makeDelivery({ seed, hand, style: 'slower', speed: 135, length, line: 0.18 * hand })
+      const shot = { type, aim: aim * hand, timing }
+      const r = resolveShot({ delivery: d, ...shot })
+      assert.ok(!r.hit && !r.pad)
+      for (let ms = 15; ms <= 50; ms++) {
+        sample(player, { d, shot, r }, ms / 1000)
+        const local = bat.worldToLocal(new Vector3().copy(r.at(ms / 1000)))
+        assert.ok(willowClearance(bat, local, scale) > 0, type + ' nicked a miss at ' + ms + ' ms')
+      }
+    }
+  }
+})
+
 test('the sweep pivot stays planted and the pads and willow clear the pitch on low spin', () => {
   for (const hand of [1, -1]) {
     const player = createPlayer({ role: 'batter', hand, detail: 'high' })

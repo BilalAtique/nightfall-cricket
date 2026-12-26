@@ -106,7 +106,13 @@ export function battingPose(g, u, scale, clock) {
       // lever moves faster for the same amount of wrist rotation.
       const sweep = shot.type === 'sweep'
       const blade = (shot.type === 'defend' ? 5 : sweep ? 40 : 27) * scale.z
-      rate = Math.max(sweep ? 0.14 : 0.22, clamp(pace / blade))
+      // A ball guided behind square can have almost no forward speed.
+      // Check the wrists until it has passed the edge of the blade.
+      const fine =
+        sweep || shot.type === 'cut' || shot.type === 'pull'
+          ? smooth((Math.abs(result.aim) - 1.29) / 0.37)
+          : 0
+      rate = Math.max((sweep ? 0.14 : 0.22) * (1 - fine) + 0.02 * fine, clamp(pace / blade))
     }
     // Keep the separation speed until the ball clears the blade. Then
     // ease to rest exactly as the feet start back to guard. Match the
@@ -129,6 +135,7 @@ export function battingPose(g, u, scale, clock) {
     ...shot,
     missed: swung && result?.hit === false,
     deflection,
+    exitAngle: deflection == null ? undefined : hand * result.aim,
     edgeSide,
     edgeBall: nearby
       ? { x: (nearby.x - guard) / scale.x, y: nearby.y / scale.y, z: (nearby.z - z) / scale.z }

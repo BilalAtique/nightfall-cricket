@@ -465,11 +465,16 @@ function batting(rig, t, opts) {
   // the toe back toward point, the pull takes it out in front.
   // A fine sweep needs the bat turned toward leg with the wrists.
   // Blend out near the turf to retain the grounded toe.
-  const fine = sweep ? ramp(-aim, 1.35, 1.63) : 0
+  const exit = opts.exitAngle ?? 0
+  const fine = sweep ? ramp(Math.max(-aim, -exit), 1.35, 1.63) : 0
   const plane = sweep ? fine * ramp(y, 0.21, 0.42) * (1 - ramp(x, 0.84, 1.09)) : square
   let squareFace
   if (plane) {
-    const angle = cut ? 0.22 : sweep ? -0.84 : clamp(opts.deflection ?? aim * 0.51, -0.89, -0.55)
+    const angle = cut
+      ? 0.22 + 0.38 * ramp(exit, 1.32, 1.96) * (1 - ramp(y, 1.34, 1.51))
+      : sweep
+        ? -0.84
+        : clamp(opts.deflection ?? aim * 0.51, -0.89, -0.55)
     const lift = cut ? -0.21 : loft ? 0.12 : -0.05
     const slope = clamp((1.22 - y) * 0.58 + 0.084 + (cut ? 0.3 : 0), -0.23, 0.94)
     const sn = Math.sin(angle),
@@ -504,7 +509,7 @@ function batting(rig, t, opts) {
   if (opts.edgeSide)
     face = mix(face, clamp(squareRoll, -2.48, 2.48), Math.max(1 - ramp(x, -0.52, -0.15), ramp(y, 0.8, 1.25)))
   // On a skidding ball the shaft is already steep. Turn just the face.
-  face += 0.22 * fine * (1 - ramp(y, 0.055, 0.115))
+  face += opts.exitAngle != null ? 0.43 * fine * (1 - plane) : 0.22 * fine * (1 - ramp(y, 0.055, 0.115))
   const normal = bladeNormal(strike, face)
   const acrossBlade = v().crossVectors(strike, normal)
   // A rising cross-bat shot takes the top edge. Otherwise match the
@@ -749,6 +754,16 @@ function batting(rig, t, opts) {
     const pose = ramp(t, 0.32, 0.43) * (1 - ramp(t, 0.47, 0.56)) * square
     elbows[0] += 0.86 * pose
     elbows[1] -= 1.89 * pose
+  }
+  if (opts.missed && backFoot && opts.timing > 0.103) {
+    // A very late swing can leave the handle in the path of a bouncer.
+    // Estimate the line of the raised shaft at ball height and draw both
+    // gloves to the nearer clear side before starting the downswing.
+    const late = ramp(opts.timing, 0.103, 0.131) * ramp(y, 0.69, 0.86)
+    const offset = x - (0.5 + 0.63 * Math.max(0, y - 1))
+    const clearance = 0.12 + 0.083 * ramp(y, 1.03, 1.34)
+    const dodge = (offset >= 0 ? 1 : -1) * Math.max(0, clearance - Math.abs(offset))
+    grip.x -= dodge * late * ramp(t, 0.16, 0.202 + 0.029 * ramp(y, 1, 1.4)) * (1 - ramp(t, 0.28, 0.374))
   }
   const direction = bladeDirection(motion.x, motion.y)
   if (opts.edgeBall && Math.abs(t - 0.45) < 0.08) {
