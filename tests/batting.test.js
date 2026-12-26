@@ -312,3 +312,33 @@ test('pickup and shot selection inherit the motion of the blade and both wrists'
     }
   }
 })
+
+test('a late attacking stroke shortens the backlift without moving contact or anticipating the tap', () => {
+  const player = createPlayer({ role: 'batter' })
+  const d = makeDelivery({ seed: 7, speed: 142 })
+  d.contact = { x: 0, y: 0.45, z: 8.65 }
+  const shot = (timing, type = 'drive') => ({ d, shot: { timing, type }, r: { hit: true } })
+  const onTime = shot(0),
+    late = shot(0.1)
+  const cue = late.shot.timing - 0.145
+  assert.ok(sample(player, { d }, cue).distanceTo(sample(player, late, cue)) < 1e-8)
+  let height = 0,
+    speed = 0,
+    last = sample(player, late, cue)
+  for (let n = -44; n <= 0; n++) {
+    const toe = sample(player, late, n / 1000)
+    height = Math.max(height, toe.y)
+    speed = Math.max(speed, toe.distanceTo(last) * 1000)
+    last = toe
+  }
+  assert.ok(height < 1.4, 'late swing still takes a full backlift')
+  assert.ok(speed < 85, 'late swing accelerates through the full stroke')
+  for (const type of ['drive', 'sweep', 'pull', 'cut', 'defend']) {
+    assert.ok(sample(player, shot(0, type), 0).distanceTo(sample(player, shot(0.1, type), 0)) < 1e-8)
+  }
+  // A missed shot has its full swing time after the ball passes.
+  const miss = { ...late, r: { hit: false } }
+  assert.ok(sample(player, miss, 0.03).y > 1.5)
+  const stand = sample(player, onTime, -0.091)
+  assert.ok(stand.y > 1.5, 'time to lift the bat on a normal drive')
+})

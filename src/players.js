@@ -270,7 +270,7 @@ function guard(rig, ready, breath) {
 // Interpolate the swing and the cross-bat angle independently. A normalized
 // blend of opposite direction vectors can turn a cut into a full bat flip.
 function batting(rig, t, opts) {
-  const { type: requested = 'drive', loft = false, contact } = opts
+  const { type: requested = 'drive', loft = false, contact, hurry = 0 } = opts
   // A rising ball forces the sweeping player to stay up and roll the wrists.
   const type = requested === 'sweep' && contact?.y > 1.084 ? 'pull' : requested
   const aim = clamp(opts.aim || 0, -2.75, 2.75)
@@ -416,17 +416,23 @@ function batting(rig, t, opts) {
           ? v(0.221 + shift * 0.7, 1.112 + 0.134 * high, -0.729)
           : v(0.16 + shift * 0.62 + 0.171 * across, 1.173 + 0.168 * high - 0.149 * low, -0.757)
   // A forward block moves the hands toward the ball earlier and arrests
-  // the swing close to the pad. An attacking shot keeps its longer arc.
+  // the swing close to the pad. When rushed, omit the extra loop behind
+  // the shoulder and bring the hands forward from the common pickup.
   const grip = curve(t, [
     [0, pickup.grip.x, pickup.grip.y, pickup.grip.z],
     [0.16, 0.493, 1.017, 0.148],
     [0.166, 0.495, 1.021, 0.151],
-    [0.259, 0.55 + shift * 0.19, (block ? 0.942 : 1.083) + 0.132 * high, block ? -0.028 : 0.167],
+    [
+      0.259,
+      0.55 + shift * 0.19,
+      (block ? 0.942 : 1.083 - 0.082 * hurry) + 0.132 * high,
+      block ? -0.028 : 0.167 - 0.07 * hurry,
+    ],
     [
       0.357,
       0.547 + shift * 0.41,
       block ? mix(1.01, hands.y, 0.57) : 1.039 + 0.16 * high - 0.159 * kneel,
-      block ? mix(-0.028, hands.z, 0.6) : 0.044 + 0.074 * back - 0.2 * straight,
+      block ? mix(-0.028, hands.z, 0.6) : 0.044 + 0.074 * back - 0.2 * straight - 0.09 * hurry,
     ],
     [
       0.402,
@@ -445,11 +451,11 @@ function batting(rig, t, opts) {
     [0, pickup.pitch, pickup.bank, 0],
     [0.16, -1.914, 0.18, -0.22],
     [0.166, -1.94, 0.182, -0.228],
-    [0.251, block ? -1.417 : backFoot ? -2.174 : -2.537, 0.222 + 0.114 * back, -0.405],
-    [0.325, block ? -0.78 : -2.105, 0.27 + 0.13 * back, -0.217],
+    [0.251, block ? -1.417 : (backFoot ? -2.174 : -2.537) + 0.85 * hurry, 0.222 + 0.114 * back, -0.405],
+    [0.325, block ? -0.78 : -2.105 + 0.76 * hurry, 0.27 + 0.13 * back, -0.217],
     [
       0.386,
-      block ? mix(-0.4, pitch, 0.25) : -0.934 + 0.338 * high,
+      block ? mix(-0.4, pitch, 0.25) : -0.934 + 0.338 * high + 0.24 * hurry,
       block ? mix(0.196, bank, 0.6) : 0.334 + 0.653 * high + 0.412 * kneel,
       face * 0.398,
     ],

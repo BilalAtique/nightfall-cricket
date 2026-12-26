@@ -57,8 +57,12 @@ export function battingPose(g, u, scale, clock) {
   const delay = swung && !(r || g.pending)?.hit ? Math.max(-0.126, Math.min(0.145, shot.timing)) : 0
   const cue = swung ? Math.max(start, Math.min(-0.001, shot.timing - 0.145)) : Infinity
   const finish = (time) => clamp(0.45 + (time - delay) / 0.63)
+  // A late tap leaves less than the normal 145 ms to reach the ball.
+  // A block already has a short pickup. A miss can finish after the ball.
+  const hurry = swung && !delay && shot.type !== 'defend' ? smooth((shot.timing - 0.016) / 0.074) : 0
   const opts = {
     ...shot,
+    hurry,
     aim: hand * (shot?.aim ?? 0),
     contact: { x: (d.contact.x - guard) / scale.x, y: d.contact.y / scale.y, z: -0.65 / scale.z },
   }
@@ -95,10 +99,12 @@ export function battingPose(g, u, scale, clock) {
     const { phase, speed } = pickup(cue, start)
     const duration = delay - cue
     const fraction = clamp((u - cue) / duration)
-    // Inherit the velocity at the tap. Fade that correction early so
-    // the acceleration doesn't carry into the strike.
-    const correction = (speed * duration - (0.45 - phase)) * Math.max(0, 1 - fraction / 0.3) ** 2
-    const t = phase + fraction * (0.45 - phase + correction)
+    const travel = 0.45 - phase
+    // Start the downswing sooner on a late tap. Match the incoming speed
+    // at the tap and fade that correction before the strike.
+    const early = 0.55 * hurry
+    const correction = (speed * duration - travel * (1 + early)) * Math.max(0, 1 - fraction / 0.3) ** 2
+    const t = phase + fraction * (travel * (1 + early * (1 - fraction)) + correction)
     return { z, action: 'shot', t, opts }
   }
   if (u < delay + 0.5) return { z, action: 'shot', t: finish(u), opts }
