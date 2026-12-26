@@ -1470,6 +1470,48 @@ const forward = new Vector3(0, 0, -1)
 const transport = new Quaternion()
 const identity = new Quaternion()
 
+// The top glove lets go after a dismissal. Blending the arm and
+// handle separately would pull the bottom glove off the rotating shaft.
+function bendAngle([upper, forearm, hand], i) {
+  const axis = v()
+    .copy(heels[i])
+    .applyQuaternion(hand.quaternion)
+    .add(hand.position)
+    .sub(upper.position)
+    .normalize()
+  const pole = v()
+    .subVectors(forearm.position, upper.position)
+    .applyQuaternion(transport.setFromUnitVectors(axis, forward))
+  return Math.atan2(pole.y, pole.x)
+}
+
+function releaseGrip(rig, blend, roll, start, end) {
+  const { bat, torso } = rig
+  const palm = rig.arms[1][2]
+  palm.quaternion.copy(bat.quaternion).multiply(roll.slerp(identity, blend))
+  palm.position
+    .set(0, -spacing * (1 - blend), 0)
+    .applyQuaternion(bat.quaternion)
+    .add(bat.position)
+  for (let i = 0; i < 2; i++) {
+    const [upper, , hand] = rig.arms[i]
+    const wrist = v().copy(heels[i]).applyQuaternion(hand.quaternion).add(hand.position)
+    const turn = end[i] - start[i]
+    const pole = v()
+    elbowPole(pole, upper.position, wrist, start[i] + blend * Math.atan2(Math.sin(turn), Math.cos(turn)))
+    limb(
+      rig.arms[i],
+      upper.position,
+      wrist,
+      pole,
+      v(0, 0, -1).applyQuaternion(torso.quaternion),
+      0.315,
+      0.348,
+    )
+    if (i) rig.hand.position.copy(wrist)
+  }
+}
+
 export function createPlayer(options = {}) {
   const role = options.role || 'fielder'
   const rig = model({ ...options, role })
@@ -1487,6 +1529,11 @@ export function createPlayer(options = {}) {
     if (opts.from) {
       const { from, blend, ...target } = opts
       pose(from.action, from.t, from.opts)
+      const roll =
+        action === 'out' && rig.bat && rig.arms[1][2]
+          ? rig.bat.quaternion.clone().invert().multiply(rig.arms[1][2].quaternion)
+          : null
+      const start = roll && rig.arms.map(bendAngle)
       previous ??= rig.root.children.map(() => ({
         position: new Vector3(),
         quaternion: new Quaternion(),
@@ -1498,11 +1545,13 @@ export function createPlayer(options = {}) {
         previous[i].scale.copy(joint.scale)
       })
       pose(action, t, target)
+      const end = roll && rig.arms.map(bendAngle)
       rig.root.children.forEach((joint, i) => {
         joint.position.lerp(previous[i].position, 1 - blend)
         joint.quaternion.slerp(previous[i].quaternion, 1 - blend)
         joint.scale.lerp(previous[i].scale, 1 - blend)
       })
+      if (roll) releaseGrip(rig, blend, roll, start, end)
       return
     }
     cursor = 0

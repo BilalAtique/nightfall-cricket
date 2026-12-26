@@ -747,3 +747,33 @@ test('a fine sweep turns the face with the shaft and clears the ball behind squa
     }
   }
 })
+
+test('the bottom glove stays on the handle as a dismissed batter lets go with the top hand', () => {
+  for (const hand of [1, -1]) {
+    const player = createPlayer({ role: 'batter', hand })
+    player.root.scale.x = hand
+    const bat = player.batTip.parent
+    const arms = player.root.children.filter((m) => m.name === 'forearm')
+    const gloves = player.root.children.filter((m) => m.name === 'hand')
+    const heels = [new Vector3(-0.055, 0.021, -0.036), new Vector3(-0.041, 0.011, 0.049)]
+    const d = makeDelivery({ seed: 19, hand, style: 'pace', speed: 140, length: 6.55, line: 0 })
+    for (const timing of [-0.225, 0.22]) {
+      const shot = { type: 'drive', aim: 0, timing }
+      const r = resolveShot({ delivery: d, ...shot })
+      assert.ok(r.wicket && !r.hit)
+      let previous
+      for (let ms = 0; ms <= 360; ms += 4) {
+        sample(player, { d, shot, r }, r.duration + 0.16 + ms / 1000)
+        const grip = bat.worldToLocal(gloves[1].getWorldPosition(new Vector3()))
+        assert.ok(Math.hypot(grip.x, grip.z) < 1e-6)
+        for (let i = 0; i < 2; i++) {
+          const wrist = arms[i].localToWorld(new Vector3(0, 0.348, 0))
+          const heel = gloves[i].localToWorld(heels[i].clone())
+          assert.ok(heel.distanceTo(wrist) < 1e-6)
+          if (previous) assert.ok(previous[i].distanceTo(arms[i].position) < 0.035)
+        }
+        previous = arms.map((m) => m.position.clone())
+      }
+    }
+  }
+})
