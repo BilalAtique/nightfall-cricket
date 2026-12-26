@@ -1476,10 +1476,10 @@ function battingGlove(part, kit, sign) {
       [x - 22, y + 6, z + 12, 0, 0, 0],
       [x - 17, y + 4, z + 8, 25, 24, 24],
       [x - 5, y, z + 2, 32, 29, 27],
-      [top ? -43 : -34, 7, top ? 33 : 41, 40, 26, 23],
-      [-24, 1, top ? 32 : 35, 45, 30, 21],
-      [-12, -1, 31, 48, 17, 19],
-      [1, -4, 32, 48, 15, 15],
+      [top ? -43 : -34, 7, top ? 33 : 41, 39, 26, 23],
+      [-24, 2, top ? 32 : 35, 44, 30, 22],
+      [-12, 0, 31, 48, 17, 20],
+      [1, -2, 32, 47, 15, 16],
       [10, -4, 31, 38, 10, 9],
       [14, -4, 30, 0, 0, 0],
     ],
@@ -1488,56 +1488,90 @@ function battingGlove(part, kit, sign) {
     low ? 7 : 14,
   )
 
-  // Mold the leather over the backs of the metacarpals, then split the
-  // finger plates at the first and second joints. Pads settle into the
-  // suede at the edges, exposing the flex grooves between adjacent plates.
-  function cushion(point, start, end, from, to, rise, color, n = 6) {
-    part.strip(end - start + 1, n, color, (u, j) => {
-      const t = j / (end - start)
-      const edge = Math.max(Math.abs(u * 2 - 1), Math.abs(t * 2 - 1)) ** 4
-      const angle = from + (to - from) * (u + (0.5 - u) * 0.13 * (2 * t - 1) ** 4)
-      return point(start + j, angle, rise * (1 - edge) - 1, 1 - 0.34 * edge)
+  const binding = '#344456',
+    mesh = '#647583',
+    suede = '#92785e'
+  // A cap has a flatter crown than the leather underneath it. Rolling the
+  // corners down into the lining leaves a flexible hinge between the caps.
+  function plate(point, start, length, from, to, rise, color, n = 6) {
+    const surface = (u, row, lift = 0) => {
+      const side = 2 * u - 1,
+        end = ((2 * row) / length - 1) ** 4
+      const bevel = Math.max(end, side ** 4)
+      const angle = from + (to - from) * (0.5 + 0.5 * side * (1 - 0.22 * end))
+      const height = (rise + 3.8 * side ** 2) * (1 - bevel) - 1.2
+      return point(start + row, angle, height + lift, 1 - 0.47 * bevel)
+    }
+    part.strip(length + 1, n, color, surface)
+    return surface
+  }
+  // On the impact side each rigid block has flat shoulders with a short
+  // bevel at either end. Leave the dark gusset down in the joint.
+  function armor(point, start, rise) {
+    const surface = (u, row, lift = 0) => {
+      const side = 2 * u - 1
+      const angle = side * (1.97 - 0.58 * side ** 2)
+      const edge = Math.abs(side) ** 5
+      const level = Math.min(1, row * 2.4, (4 - row) * 2.4)
+      const h = (rise + 6.1 * side ** 2) * (1 - edge) * level - 1.3 + lift
+      const turn = angle * (0.84 + 0.16 * level)
+      const j = Math.floor(row),
+        f = row - j
+      const a = point(start + j, turn, h)
+      const ao = (0.61 + 0.39 * level) * (1 - 0.56 * edge)
+      if (!f) return [a[0], a[1], a[2], ao]
+      const b = point(start + j + 1, turn, h)
+      return [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), a[2] + f * (b[2] - a[2]), ao]
+    }
+    const rows = [0.06, 0.44, 1, 2, 3, 3.56, 3.94]
+    part.strip(rows.length, 4, ivory, (u, j) => surface(u, rows[j]))
+    return surface
+  }
+  // Bias tape follows the panel's own surface, even over a bent knuckle.
+  function tape(surface, row, start, width, color, skew = 0) {
+    part.strip(2, 4, color, (u, j) => {
+      const a = surface(1 / 6 + (u * 2) / 3, row, 0.95)
+      const b = surface(1 / 6 + (u * 2) / 3, row + 1, 0.95)
+      const k = start + width * j + Math.abs(2 * u - 1) * skew
+      return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
     })
   }
   if (!low) {
-    cushion(palm, 2, 7, -1.41, 1.36, 6, ivory, 12)
-    cushion(palm, 2, 6, -0.85, 0.85, 10, primary, 10)
-    for (const [start, color] of [
-      [0.2, secondary],
-      [0.52, ivory],
-    ]) {
-      part.strip(2, 8, color, (u, j) => {
-        const angle = 1.13 * (u - 0.5)
-        const a = palm(3, angle, 10.5),
-          b = palm(4, angle, 11.1)
-        const f = start + 0.18 * j + 0.22 * Math.abs(2 * u - 1)
-        return a.slice(0, 3).map((v, k) => v * (1 - f) + b[k] * f)
-      })
-    }
+    // Split the back of the hand either side of the metacarpal shield.
+    plate(palm, 2, 5, -1.47, -0.67, 7.5, ice, 4)
+    plate(palm, 2, 5, 0.67, 1.47, 7.5, ice, 4)
+    const shield = plate(palm, 2, 4, -0.7, 0.7, 10, primary, 6)
+    tape(shield, 1, 0.11, 0.34, secondary, 0.42)
+    tape(shield, 2, 0.02, 0.19, ivory, 0.41)
+    // Reinforce the exposed edge of the little finger.
+    plate(palm, 3, 4, sign * 1.64 - 0.33, sign * 1.64 + 0.33, 5, ice, 4)
   }
-  // The four fingers pass from the palm over the off-side edge of the
-  // handle, bend around the shaft, then tuck their tips under the thumb.
-  // The little finger closes earlier, the index rides up into the web.
+
+  let index
   for (let i = 0; i < 4; i++) {
-    const y = [top ? 36 : 38, 12, -13, top ? -37 : -35][i],
-      w = [12.3, 12.5, 11.8, 10.4][i]
-    const short = [1, 0, 1, 5][i],
-      fall = [0, 1, 3, 4][i]
+    // The index rises from the web, the middle finger reaches farthest
+    // and the little finger turns inward sooner. Their tips converge.
+    const y = [top ? 37 : 41, top ? 12 : 14, -13, top ? -40 : -35][i]
+    const w = [top ? 12.1 : 12.8, 12.4, 12.2, top ? 11.6 : 10.4][i]
+    const short = [1, 0, 1.9, 6.6][i],
+      drop = [top ? 9 : 5, 6, 5, top ? 4 : 3][i]
+    const bend = y - drop,
+      toe = bend + [0, 0, 2, 4][i]
     const arc = [
       [-14, y - 2, 31, w * 0.38, 5, 5],
-      [1, y + 2, 32, w * 1.08, 14, 16],
-      [13 - short * 0.35, y, 31, w, 14, 16],
-      [23 - short * 0.3, y - 2, 24, w, 13, 14],
-      [29 - short * 0.3, y - 4, 14, w, 12, 12],
-      [31 - short * 0.23, y - 6, 4, w, 13, 13],
-      [29, y - 7, -8, w, 12, 12],
-      [22 + short * 0.5, y - 7, -19 + short * 0.77, w * 0.96, 11, 10],
-      [13 + short, y - 7 + fall, -25 + short * 0.5, w * 0.92, 10, 9],
-      [2 + short * 1.8, y - 7 + fall, -28 + short * 0.34, w * 0.86, 10, 8],
-      [-9 + short * 1.9, y - 6 + fall, -26, w * 0.86, 9, 9],
-      [-17 + short * 1.85, y - 4 + fall, -21 - short * 0.7, w * 0.8, 9, 8],
-      [-22 + short * 1.6, y - 2 + fall, -15 - short * 1.3, w * 0.61, 6, 6],
-      [-25 + short * 1.7, y + fall, -10 - short * 1.6, 0, 0, 0],
+      [-2, y + 1, 32, w * 1.11, 14, 17],
+      [11 - short * 0.42, y, 32 - short * 0.34, w * 1.04, 15, 16],
+      [22 - short * 0.4, y - drop * 0.24, 25, w, 14, 14],
+      [28 - short * 0.45, y - drop * 0.42, 15, w * 0.96, 13, 12],
+      [31 - short * 0.31, y - drop * 0.72, 5, w * 1.02, 13, 13],
+      [29 - short * 0.25, bend, -7, w, 12, 12],
+      [23 + short * 0.17, bend, -17 + short * 0.35, w * 0.97, 12, 11],
+      [14 + short * 0.65, toe, -24 + short * 0.41, w * 0.92, 11, 9],
+      [4 + short * 1.28, toe, -27 + short * 0.31, w * 0.89, 10, 9],
+      [-7 + short * 1.7, toe + 1, -25, w * 0.82, 9, 8],
+      [-15 + short * 1.65, toe + 2, -20 - short * 0.77, w * 0.73, 8, 8],
+      [-20 + short * 1.75, toe + 3, -13 - short * 1.23, w * 0.63, 6, 6],
+      [-22 + short * 1.74, toe + 3, -8 - short * 1.65, 0, 0, 0],
     ]
     const finger = gloveSection(
       part,
@@ -1546,66 +1580,72 @@ function battingGlove(part, kit, sign) {
       'finger',
       low ? 5 : 8,
     )
-    if (!low) {
-      cushion(finger, 0, 4, -1.31, 1.31, 7, ivory)
-      cushion(finger, 4, 8, -1.27, 1.27, 5.5, ivory)
-      cushion(finger, 8, 12, -1.23, 1.23, 4, ice, 4)
-      for (const [j, depth] of [
-        [4, 1.1],
-        [8, 0.9],
-      ]) {
-        part.strip(2, 5, '#75828c', (u, k) => {
-          const angle = (u - 0.5) * 1.71
-          const a = finger(j, angle, depth),
-            b = finger(j + 1, angle, depth + 5)
-          return a.slice(0, 3).map((v, c) => v + (b[c] - v) * 0.16 * k)
-        })
-      }
-      const band = (color, start, width) => {
-        part.strip(2, 4, color, (u, j) => {
-          const angle = (u - 0.5) * 1.61
-          const a = finger(1, angle, 6),
-            b = finger(2, angle, 6.8)
-          const f = start + width * j
-          return a.slice(0, 3).map((v, k) => v + (b[k] - v) * f)
-        })
-      }
-      band(i === 0 ? secondary : shadeKit, 0.31, 0.25)
-      band(ice, 0.63, 0.08)
-      if (i === 0) {
-        // The binding of the index curves away from the thumb to form
-        // the two arms of the V around the top of the grip.
-        part.strip(5, 1, '#947651', (u, j) => finger(j + 1, -sign * (1.38 - 0.042 * j) + u * 0.1, 1.9))
-      }
+    if (low) continue
+    if (i === 0) index = finger
+    const scale = i === 3 ? 0.84 : 1
+    const base = armor(finger, 0, 9.6 * scale)
+    const knuckle = armor(finger, 4, 8.7 * scale)
+    plate(finger, 8, 4, -1.14, 1.14, 5.2 * scale, ice, 4)
+    tape(base, 1, 0.09, 0.47, i === 0 ? secondary : shadeKit, 0.13)
+    tape(knuckle, 1, 0.06, 0.14, i === 0 ? primary : mesh, 0.26)
+    // Darken the two recessed flex joints, leaving the tips soft.
+    for (const joint of [4, 8]) {
+      part.strip(3, 5, joint === 4 ? binding : mesh, (u, j) => {
+        const angle = (u - 0.5) * 1.95
+        const a = finger(joint, angle, 0.57)
+        const b = finger(joint + j - 1, angle, 4.2)
+        return [
+          a[0] * 0.875 + b[0] * 0.125,
+          a[1] * 0.875 + b[1] * 0.125,
+          a[2] * 0.875 + b[2] * 0.125,
+          j === 1 ? 0.58 : 1,
+        ]
+      })
     }
   }
 
-  // Opposing thumb. Its web crosses the base of the index, then the two
-  // phalanges run obliquely over the curled fingers on the other side.
+  // Oppose the thumb over the middle phalanx. The upper hand's thumb
+  // locks farther across the fingers. The lower hand has a softer grip.
   const thumb = gloveSection(
     part,
     [
       [-40, 17, 32, 14, 12, 12],
-      [-36, 24, 21, 20, 18, 17],
-      [-33, 32, 7, 17, 15, 16],
-      [-31, 35, -8, 15, 15, 14],
-      [-25, 36, -21, 14, 13, 13],
-      [-17, 33, -32, 14, 12, 13],
-      [-7, 27, -40, 13, 11, 12],
-      [4, 20, -43, 12, 11, 11],
-      [11, 15, -42, 8, 8, 8],
-      [15, 12, -41, 0, 0, 0],
+      [-37, 24, 21, 19, 18, 17],
+      [-33, top ? 32 : 34, 8, 18, 15, 16],
+      [-31, top ? 36 : 38, -7, 16, 15, 14],
+      [-25, top ? 35 : 37, -21, 15, 13, 13],
+      [-17, 30, -33, 14, 12, 14],
+      [-6, 22, -41, 14, 11, 13],
+      [5, top ? 13 : 16, -44, 12, 11, 12],
+      [13, top ? 6 : 10, -43, 9, 8, 9],
+      [17, top ? 2 : 7, -41, 0, 0, 0],
     ],
     sign,
     'thumb',
     low ? 6 : 10,
   )
   if (!low) {
-    cushion(thumb, 0, 4, -1.28, 1.23, 6, ivory)
-    cushion(thumb, 4, 8, -1.29, 1.29, 5, ivory)
-    part.strip(2, 5, secondary, (u, j) => thumb(5 + j, (u - 0.5) * 1.58, 5))
-    // Bound the inside of the thumb web with a stitched leather gusset.
-    part.strip(6, 1, '#947651', (u, j) => thumb(j + 1, sign * (1.19 + 0.32 * (j / 5) ** 2) + u * 0.113, 1.9))
+    plate(thumb, 0, 4, -1.32, 1.32, 8, ivory)
+    const tip = plate(thumb, 4, 4, -1.34, 1.34, 7, ivory)
+    tape(tip, 1, 0.05, 0.36, primary, 0.25)
+    tape(tip, 1, 0.49, 0.21, secondary, 0.23)
+    // The two bindings converge in the leather saddle on the wrist side
+    // of the grip. Keep both arms of the V pressed against their panels.
+    const saddle = [
+      [-46, 40, 28],
+      [-34, 45, 25],
+      [-25, 46, 19],
+      [-16, 47, 29],
+      [-3, top ? 51 : 54, 36],
+    ]
+    part.pipe(
+      suede,
+      saddle.map(([x, y, z]) => [x * 0.001, y * 0.001, sign * z * 0.001]),
+      0.0012,
+      4,
+    )
+    part.strip(6, 1, suede, (u, j) => thumb(j + 1, sign * (1.26 + 0.23 * (j / 5) ** 2) + u * 0.123, 1.9))
+    part.strip(5, 1, suede, (u, j) => index(j + 1, -sign * (1.43 - 0.026 * j) + u * 0.126, 1.9))
   }
 }
 
